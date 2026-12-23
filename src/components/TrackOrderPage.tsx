@@ -509,8 +509,17 @@ export function TrackOrderPage({
         [invoiceId]: { link: file.webViewLink, name: file.name },
       }));
     } catch (err) {
-      const msg =
+      let msg =
         err instanceof Error ? err.message : 'Failed to save invoice to Google Drive.';
+      if (
+        msg.includes('access_denied') ||
+        msg.includes('403') ||
+        msg.includes('verification') ||
+        msg.includes('testing')
+      ) {
+        msg =
+          'Direct Google Drive export requires owner authorization. Please use "Download Invoice PDF" to save your invoice.';
+      }
       setInvoiceNotice(msg);
     } finally {
       setDriveBusyId(null);

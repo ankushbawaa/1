@@ -1,12 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
-  GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
   signOut,
   User,
 } from 'firebase/auth';
-import { setCachedAccessToken } from './lib/workspace';
 import {
   collection,
   doc,
@@ -338,11 +336,7 @@ function Storefront() {
   const handleSignIn = async () => {
     setAuthError('');
     try {
-      const res = await signInWithPopup(auth, googleProvider);
-      const credential = GoogleAuthProvider.credentialFromResult(res);
-      if (credential?.accessToken) {
-        setCachedAccessToken(credential.accessToken);
-      }
+      await signInWithPopup(auth, googleProvider);
     } catch (err) {
       setAuthError('Sign-in was cancelled or blocked by the browser.');
       console.error('Google Sign-In failed:', err);

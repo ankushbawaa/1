@@ -1,5 +1,5 @@
 import { GoogleAuthProvider, signInWithPopup, User } from 'firebase/auth';
-import { auth, googleProvider, WORKSPACE_SCOPES } from './firebase';
+import { auth, WORKSPACE_SCOPES } from './firebase';
 import { InvoiceRecord } from '../types';
 import { generateInvoicePdfBlob } from './invoicePdf';
 
@@ -17,16 +17,14 @@ export function setCachedAccessToken(token: string | null): void {
 }
 
 export async function connectGoogleWorkspace(): Promise<{ user: User; accessToken: string }> {
-  // Ensure provider requests full required scopes
+  // Use a dedicated provider for Workspace permissions so standard customer auth is never affected
+  const workspaceProvider = new GoogleAuthProvider();
   WORKSPACE_SCOPES.forEach((scope) => {
-    try {
-      googleProvider.addScope(scope);
-    } catch {
-      // Ignore if already added
-    }
+    workspaceProvider.addScope(scope);
   });
+  workspaceProvider.setCustomParameters({ prompt: 'consent' });
 
-  const result = await signInWithPopup(auth, googleProvider);
+  const result = await signInWithPopup(auth, workspaceProvider);
   const credential = GoogleAuthProvider.credentialFromResult(result);
   const token = credential?.accessToken;
   if (!token) {

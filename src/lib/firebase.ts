@@ -22,12 +22,6 @@ export const db = rawConfig.firestoreDatabaseId
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
-// Attach required Google Workspace scopes for Drive & Gmail
-WORKSPACE_SCOPES.forEach((scope) => {
-  googleProvider.addScope(scope);
-});
-googleProvider.setCustomParameters({ prompt: 'consent' });
-
 export const ADMIN_EMAIL = 'ankushjibawa@gmail.com';
 
 export enum OperationType {
