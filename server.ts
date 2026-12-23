@@ -1,0 +1,1100 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import dotenv from 'dotenv';
+import express, { Request, Response } from 'express';
+import nodemailer from 'nodemailer';
+
+dotenv.config();
+
+const app = express();
+const PORT = Number(process.env.PORT) || 3000;
+const isProduction = process.env.NODE_ENV === 'production';
+
+app.disable('x-powered-by');
+
+const uploadsDir = path.resolve(process.cwd(), 'public', 'uploads');
+fs.mkdirSync(uploadsDir, { recursive: true });
+app.use('/uploads', express.static(uploadsDir, { maxAge: '7d', dotfiles: 'ignore' }));
+
+// Capture raw body for Razorpay webhook HMAC verification
+app.post(
+  '/api/webhooks/razorpay',
+  express.raw({ type: 'application/json', limit: '256kb' }),
+  (req: Request, res: Response) => {
+    const webhookSecret = (process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret) {
+      res.status(503).json({ received: false, error: 'Webhook secret not configured.' });
+      return;
+    }
+    const signature = String(req.headers['x-razorpay-signature'] || '').trim();
+    if (!/^[a-fA-F0-9]{64}$/.test(signature)) {
+      res.status(400).json({ received: false, error: 'Missing or invalid signature.' });
+      return;
+    }
+    const rawBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+    const expectedHex = crypto
+      .createHmac('sha256', webhookSecret)
+      .update(rawBuf)
+      .digest('hex');
+    const ok = crypto.timingSafeEqual(
+      Buffer.from(expectedHex, 'hex'),
+      Buffer.from(signature, 'hex')
+    );
+    if (!ok) {
+      res.status(400).json({ received: false, error: 'Signature verification failed.' });
+      return;
+    }
+    try {
+      const event = JSON.parse(rawBuf.toString('utf8')) as { event?: string };
+      console.log('Verified Razorpay webhook event:', String(event?.event || 'unknown'));
+      res.json({ received: true });
+    } catch {
+      res.status(400).json({ received: false, error: 'Invalid JSON payload.' });
+    }
+  }
+);
+
+// Dedicated bounded image upload endpoint (no blobs stored inside Firestore)
+const ALLOWED_UPLOAD_TYPES = new Map<string, { ext: string; magic: number[] }>([
+  ['image/jpeg', { ext: 'jpg', magic: [0xff, 0xd8, 0xff] }],
+  ['image/png', { ext: 'png', magic: [0x89, 0x50, 0x4e, 0x47] }],
+  ['image/webp', { ext: 'webp', magic: [0x52, 0x49, 0x46, 0x46] }],
+]);
+const uploadRateLog = new Map<string, { count: number; resetAt: number }>();
+
+function checkRateLimit(
+  bucketMap: Map<string, { count: number; resetAt: number }>,
+  key: string,
+  maxPerMinute: number
+): boolean {
+  const now = Date.now();
+  const bucket = bucketMap.get(key);
+  if (!bucket || now > bucket.resetAt) {
+    bucketMap.set(key, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (bucket.count >= maxPerMinute) return false;
+  bucket.count += 1;
+  return true;
+}
+
+app.post(
+  '/api/uploads/image',
+  express.json({ limit: '4mb' }),
+  (req: Request, res: Response) => {
+    const ip = req.ip || 'local';
+    if (!checkRateLimit(uploadRateLog, ip, 20)) {
+      res.status(429).json({ error: 'Too many uploads. Please wait a minute.' });
+      return;
+    }
+
+    const body = req.body as { dataUrl?: unknown };
+    const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl : '';
+    const match = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+    if (!match) {
+      res.status(400).json({ error: 'Upload a JPG, PNG, or WebP image.' });
+      return;
+    }
+
+    const spec = ALLOWED_UPLOAD_TYPES.get(match[1]);
+    if (!spec) {
+      res.status(400).json({ error: 'Unsupported image format.' });
+      return;
+    }
+
+    const buf = Buffer.from(match[2], 'base64');
+    if (buf.length < 16 || buf.length > 3 * 1024 * 1024) {
+      res.status(400).json({ error: 'Image must be under 3 MB.' });
+      return;
+    }
+
+    const magicMatches = spec.magic.every((byte, idx) => buf[idx] === byte);
+    if (!magicMatches) {
+      res.status(400).json({ error: 'Invalid image file contents.' });
+      return;
+    }
+
+    const filename = `${crypto.randomBytes(12).toString('hex')}.${spec.ext}`;
+    const targetPath = path.join(uploadsDir, filename);
+    if (!targetPath.startsWith(uploadsDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid target path.' });
+      return;
+    }
+    fs.writeFileSync(targetPath, buf);
+    res.json({ url: `/uploads/${filename}` });
+  }
+);
+
+app.use(express.json({ limit: '64kb' }));
+
+function escapeHtml(raw: string): string {
+  return raw
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function getRazorpayCreds(): { keyId: string; keySecret: string } | null {
+  const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
+  const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
+  if (!keyId || !keySecret) return null;
+  return { keyId, keySecret };
+}
+
+function getSmtpConfig() {
+  const host = (process.env.SMTP_HOST || '').trim();
+  const port = Number(process.env.SMTP_PORT || 587);
+  const user = (process.env.SMTP_USER || '').trim();
+  const pass = (process.env.SMTP_PASS || '').trim();
+  const from = (process.env.SMTP_FROM || user).trim();
+  if (!host || !user || !pass || !from) return null;
+  return { host, port, user, pass, from };
+}
+
+function getWhatsAppConfig() {
+  const token = (process.env.WHATSAPP_TOKEN || '').trim();
+  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const lang = (process.env.WHATSAPP_TEMPLATE_LANG || 'en_US').trim();
+  if (!token || !phoneNumberId) return null;
+  return { token, phoneNumberId, lang };
+}
+
+// Public integration readiness flags (booleans only — NEVER exposes secrets)
+app.get('/api/integrations/status', (_req: Request, res: Response) => {
+  res.json({
+    razorpay: Boolean(getRazorpayCreds()),
+    razorpayWebhook: Boolean((process.env.RAZORPAY_WEBHOOK_SECRET || '').trim()),
+    smtpEmail: Boolean(getSmtpConfig()),
+    whatsapp: Boolean(getWhatsAppConfig()),
+    delhivery: Boolean((process.env.DELHIVERY_API_TOKEN || '').trim()),
+    shiprocket: Boolean(
+      (process.env.SHIPROCKET_EMAIL || '').trim() &&
+        (process.env.SHIPROCKET_PASSWORD || '').trim()
+    ),
+    bluedart: Boolean(
+      (process.env.BLUEDART_API_KEY || '').trim() &&
+        (process.env.BLUEDART_CLIENT_SECRET || '').trim()
+    ),
+    courierWebhook: Boolean((process.env.COURIER_WEBHOOK_SECRET || '').trim()),
+  });
+});
+
+// Public status endpoint (returns public Key ID only — never exposes secret)
+app.get('/api/payments/razorpay/config', (_req: Request, res: Response) => {
+  const creds = getRazorpayCreds();
+  if (!creds) {
+    res.json({ configured: false, keyId: null });
+    return;
+  }
+  res.json({ configured: true, keyId: creds.keyId });
+});
+
+// Create a tamper-resistant Razorpay order on the server
+app.post('/api/payments/razorpay/create-order', async (req: Request, res: Response) => {
+  const creds = getRazorpayCreds();
+  if (!creds) {
+    res.status(503).json({
+      error:
+        'Razorpay Checkout is not configured yet. Please add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET in Settings -> Secrets.',
+    });
+    return;
+  }
+
+  const body = req.body as {
+    amountInr?: unknown;
+    receipt?: unknown;
+  };
+
+  const amountInr = Number(body?.amountInr);
+  const receipt = typeof body?.receipt === 'string' ? body.receipt.trim() : '';
+
+  if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 505000) {
+    res.status(400).json({ error: 'Invalid order amount.' });
+    return;
+  }
+  if (!/^BC-[0-9]{6}$/.test(receipt)) {
+    res.status(400).json({ error: 'Invalid order receipt format.' });
+    return;
+  }
+
+  const amountPaise = Math.round(amountInr * 100);
+  const authHeader = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64');
+
+  try {
+    const rzResponse = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${authHeader}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: amountPaise,
+        currency: 'INR',
+        receipt,
+        notes: {
+          merchant: 'Bawa & Co. Maison Aurelle',
+          orderNumber: receipt,
+        },
+      }),
+    });
+
+    if (!rzResponse.ok) {
+      const text = await rzResponse.text();
+      console.error('Razorpay order creation failed:', rzResponse.status, text);
+      res.status(502).json({ error: 'Unable to initialize payment with Razorpay.' });
+      return;
+    }
+
+    const orderData = (await rzResponse.json()) as {
+      id: string;
+      amount: number;
+      currency: string;
+    };
+
+    res.json({
+      orderId: orderData.id,
+      amount: orderData.amount,
+      currency: orderData.currency,
+      keyId: creds.keyId,
+    });
+  } catch (err) {
+    console.error('Razorpay create-order error:', err);
+    res.status(500).json({ error: 'Payment gateway could not be reached.' });
+  }
+});
+
+// Verify Razorpay HMAC-SHA256 payment signature on the server
+app.post('/api/payments/razorpay/verify', (req: Request, res: Response) => {
+  const creds = getRazorpayCreds();
+  if (!creds) {
+    res.status(503).json({ error: 'Razorpay is not configured on this server.' });
+    return;
+  }
+
+  const body = req.body as {
+    razorpay_order_id?: unknown;
+    razorpay_payment_id?: unknown;
+    razorpay_signature?: unknown;
+  };
+
+  const orderId =
+    typeof body?.razorpay_order_id === 'string' ? body.razorpay_order_id.trim() : '';
+  const paymentId =
+    typeof body?.razorpay_payment_id === 'string' ? body.razorpay_payment_id.trim() : '';
+  const signature =
+    typeof body?.razorpay_signature === 'string' ? body.razorpay_signature.trim() : '';
+
+  if (
+    !/^order_[a-zA-Z0-9]+$/.test(orderId) ||
+    !/^pay_[a-zA-Z0-9]+$/.test(paymentId) ||
+    !/^[a-fA-F0-9]{64}$/.test(signature)
+  ) {
+    res.status(400).json({ verified: false, error: 'Invalid payment verification payload.' });
+    return;
+  }
+
+  const expectedHex = crypto
+    .createHmac('sha256', creds.keySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  const receivedBuf = Buffer.from(signature, 'hex');
+
+  const valid =
+    expectedBuf.length === receivedBuf.length &&
+    crypto.timingSafeEqual(expectedBuf, receivedBuf);
+
+  if (!valid) {
+    res.status(400).json({ verified: false, error: 'Payment signature mismatch.' });
+    return;
+  }
+
+  res.json({ verified: true, orderId, paymentId });
+});
+
+// Initiate a Razorpay Refund on cancellation or approved return
+const refundRateLog = new Map<string, { count: number; resetAt: number }>();
+
+app.post('/api/payments/razorpay/refund', async (req: Request, res: Response) => {
+  const ip = req.ip || 'local';
+  if (!checkRateLimit(refundRateLog, ip, 10)) {
+    res.status(429).json({ refunded: false, error: 'Too many refund requests.' });
+    return;
+  }
+  const creds = getRazorpayCreds();
+  if (!creds) {
+    res.status(503).json({
+      refunded: false,
+      status: 'not_configured',
+      error: 'Razorpay API keys are not configured. Refund queued for manual processing.',
+    });
+    return;
+  }
+
+  const body = req.body as {
+    paymentId?: unknown;
+    orderNumber?: unknown;
+    amountInr?: unknown;
+  };
+  const paymentId = typeof body?.paymentId === 'string' ? body.paymentId.trim() : '';
+  const orderNumber = typeof body?.orderNumber === 'string' ? body.orderNumber.trim() : '';
+  const amountInr = body?.amountInr !== undefined ? Number(body.amountInr) : undefined;
+
+  if (!/^pay_[a-zA-Z0-9]+$/.test(paymentId) || !/^BC-[0-9]{6}$/.test(orderNumber)) {
+    res.status(400).json({ refunded: false, error: 'Invalid refund reference.' });
+    return;
+  }
+
+  const authHeader = Buffer.from(`${creds.keyId}:${creds.keySecret}`).toString('base64');
+  try {
+    const payload: Record<string, unknown> = {
+      speed: 'normal',
+      notes: { orderNumber, reason: 'Bawa & Co. self-service cancellation/return' },
+    };
+    if (amountInr && Number.isFinite(amountInr) && amountInr > 0) {
+      payload.amount = Math.round(amountInr * 100);
+    }
+
+    const rzpRes = await fetch(
+      `https://api.razorpay.com/v1/payments/${encodeURIComponent(paymentId)}/refund`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Basic ${authHeader}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      }
+    );
+    const data = (await rzpRes.json()) as { id?: string; error?: { description?: string } };
+    if (!rzpRes.ok || !data.id) {
+      res.status(502).json({
+        refunded: false,
+        status: 'failed',
+        error: data?.error?.description || 'Razorpay refund request failed.',
+      });
+      return;
+    }
+    res.json({ refunded: true, status: 'processed', refundId: data.id });
+  } catch {
+    res.status(500).json({
+      refunded: false,
+      status: 'failed',
+      error: 'Unable to reach Razorpay refund API.',
+    });
+  }
+});
+
+// Automated Email (SMTP via nodemailer) + WhatsApp Business Cloud API Notifications
+const notifyRateLog = new Map<string, { count: number; resetAt: number }>();
+
+const EVENT_SUBJECTS: Record<string, string> = {
+  order_placed: 'Order Placed',
+  payment_received: 'Payment Confirmed',
+  payment_failed: 'Payment Failed',
+  order_confirmed: 'Order Confirmed',
+  order_dispatched: 'Order Dispatched',
+  awb_generated: 'Tracking Number Assigned',
+  out_for_delivery: 'Out for Delivery',
+  order_delivered: 'Order Delivered',
+  order_cancelled: 'Order Cancelled',
+  order_refunded: 'Refund Update',
+  return_requested: 'Return Request Received',
+};
+
+app.post('/api/notifications/dispatch', async (req: Request, res: Response) => {
+  const ip = req.ip || 'local';
+  if (!checkRateLimit(notifyRateLog, ip, 30)) {
+    res.status(429).json({ results: [], error: 'Rate limit exceeded.' });
+    return;
+  }
+
+  const body = req.body as {
+    event?: string;
+    orderNumber?: string;
+    customerName?: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    whatsappOptIn?: boolean;
+    totalAmount?: number;
+    statusLabel?: string;
+    awbNumber?: string;
+    courierName?: string;
+    itemsSummary?: string;
+    trackingUrl?: string;
+    emailEnabled?: boolean;
+    whatsappEnabled?: boolean;
+    eventEnabled?: boolean;
+  };
+
+  const eventKey = String(body?.event || '');
+  const orderNumber = String(body?.orderNumber || '').trim();
+  const customerName = String(body?.customerName || 'Valued Client').trim().slice(0, 80);
+  const customerEmail = String(body?.customerEmail || '').trim().slice(0, 120);
+  const customerPhone = String(body?.customerPhone || '').replace(/\D/g, '');
+  const whatsappOptIn = Boolean(body?.whatsappOptIn);
+  const totalAmount = Number(body?.totalAmount || 0);
+  const statusLabel = String(body?.statusLabel || EVENT_SUBJECTS[eventKey] || 'Update').slice(0, 80);
+  const awbNumber = String(body?.awbNumber || '').trim().slice(0, 40);
+  const courierName = String(body?.courierName || '').trim().slice(0, 60);
+  const itemsSummary = String(body?.itemsSummary || '').trim().slice(0, 400);
+  const rawTrackUrl = String(body?.trackingUrl || '').trim();
+  const safeTrackUrl =
+    rawTrackUrl.startsWith('https://') || rawTrackUrl.startsWith('http://')
+      ? rawTrackUrl
+      : '';
+
+  if (!/^BC-[0-9]{6}$/.test(orderNumber) || !EVENT_SUBJECTS[eventKey]) {
+    res.status(400).json({ results: [], error: 'Invalid notification payload.' });
+    return;
+  }
+
+  const results: Array<{
+    channel: 'email' | 'whatsapp';
+    recipient: string;
+    status: 'sent' | 'failed' | 'skipped' | 'not_configured';
+    detail: string;
+  }> = [];
+
+  if (body.eventEnabled === false) {
+    res.json({
+      results: [
+        {
+          channel: 'email',
+          recipient: customerEmail || '—',
+          status: 'skipped',
+          detail: `Notification type "${eventKey}" is disabled in admin settings.`,
+        },
+      ],
+    });
+    return;
+  }
+
+  // --- Email Channel ---
+  if (body.emailEnabled === false) {
+    results.push({
+      channel: 'email',
+      recipient: customerEmail || '—',
+      status: 'skipped',
+      detail: 'Email channel disabled by admin.',
+    });
+  } else if (!customerEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customerEmail)) {
+    results.push({
+      channel: 'email',
+      recipient: '—',
+      status: 'skipped',
+      detail: 'No email address provided on order.',
+    });
+  } else {
+    const smtp = getSmtpConfig();
+    if (!smtp) {
+      results.push({
+        channel: 'email',
+        recipient: customerEmail,
+        status: 'not_configured',
+        detail: 'SMTP secrets (SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM) are not configured.',
+      });
+    } else {
+      try {
+        const transporter = nodemailer.createTransport({
+          host: smtp.host,
+          port: smtp.port,
+          secure: smtp.port === 465,
+          auth: { user: smtp.user, pass: smtp.pass },
+        });
+        const subjectTitle = EVENT_SUBJECTS[eventKey];
+        const html = `
+          <div style="font-family:Georgia,serif;background:#F8F6F1;padding:32px;color:#141311;">
+            <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #DDD8CF;padding:32px;">
+              <p style="font-family:sans-serif;font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#8A6D3B;margin:0 0 8px;">Bawa &amp; Co. · Maison Aurelle</p>
+              <h1 style="font-size:26px;font-weight:normal;margin:0 0 16px;">${escapeHtml(subjectTitle)} — ${escapeHtml(orderNumber)}</h1>
+              <p style="font-family:sans-serif;font-size:14px;color:#5A554E;line-height:1.6;">Dear ${escapeHtml(customerName)}, your order status is now <strong style="color:#141311;">${escapeHtml(statusLabel)}</strong>.</p>
+              ${itemsSummary ? `<p style="font-family:sans-serif;font-size:13px;color:#141311;border-top:1px solid #DDD8CF;padding-top:12px;"><strong>Items:</strong> ${escapeHtml(itemsSummary)}</p>` : ''}
+              ${totalAmount > 0 ? `<p style="font-family:sans-serif;font-size:13px;color:#141311;"><strong>Order Total:</strong> ₹${Math.round(totalAmount).toLocaleString('en-IN')}</p>` : ''}
+              ${awbNumber ? `<p style="font-family:sans-serif;font-size:13px;color:#141311;"><strong>AWB Tracking:</strong> ${escapeHtml(awbNumber)}${courierName ? ` (${escapeHtml(courierName)})` : ''}</p>` : ''}
+              ${safeTrackUrl ? `<p style="margin-top:24px;"><a href="${escapeHtml(safeTrackUrl)}" style="background:#141311;color:#F8F6F1;text-decoration:none;font-family:sans-serif;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;padding:12px 22px;display:inline-block;">Track Your Order</a></p>` : ''}
+              <p style="font-family:sans-serif;font-size:11px;color:#767067;margin-top:28px;border-top:1px solid #DDD8CF;padding-top:12px;">Handcrafted Indian Jhumkas · Bawa &amp; Co.</p>
+            </div>
+          </div>`;
+        await transporter.sendMail({
+          from: smtp.from,
+          to: customerEmail,
+          subject: `Bawa & Co. | ${subjectTitle} (${orderNumber})`,
+          html,
+        });
+        results.push({
+          channel: 'email',
+          recipient: customerEmail,
+          status: 'sent',
+          detail: `Email sent via SMTP (${subjectTitle}).`,
+        });
+      } catch (err) {
+        results.push({
+          channel: 'email',
+          recipient: customerEmail,
+          status: 'failed',
+          detail: err instanceof Error ? err.message.slice(0, 180) : 'SMTP delivery failed.',
+        });
+      }
+    }
+  }
+
+  // --- WhatsApp Business Cloud API Channel ---
+  const normalizedWaPhone = customerPhone.length === 10 ? `91${customerPhone}` : customerPhone;
+  if (body.whatsappEnabled === false) {
+    results.push({
+      channel: 'whatsapp',
+      recipient: normalizedWaPhone ? `+${normalizedWaPhone}` : '—',
+      status: 'skipped',
+      detail: 'WhatsApp channel disabled by admin.',
+    });
+  } else if (!whatsappOptIn) {
+    results.push({
+      channel: 'whatsapp',
+      recipient: normalizedWaPhone ? `+${normalizedWaPhone}` : '—',
+      status: 'skipped',
+      detail: 'Customer did not opt in to WhatsApp updates.',
+    });
+  } else if (normalizedWaPhone.length < 11) {
+    results.push({
+      channel: 'whatsapp',
+      recipient: '—',
+      status: 'skipped',
+      detail: 'Invalid mobile number for WhatsApp.',
+    });
+  } else {
+    const wa = getWhatsAppConfig();
+    if (!wa) {
+      results.push({
+        channel: 'whatsapp',
+        recipient: `+${normalizedWaPhone}`,
+        status: 'not_configured',
+        detail: 'WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID are not configured.',
+      });
+    } else {
+      try {
+        const waText = `Bawa & Co. (${orderNumber}): ${statusLabel}${awbNumber ? ` | AWB: ${awbNumber}${courierName ? ` (${courierName})` : ''}` : ''}${safeTrackUrl ? ` | Track: ${safeTrackUrl}` : ''}`;
+        const waRes = await fetch(
+          `https://graph.facebook.com/v19.0/${encodeURIComponent(wa.phoneNumberId)}/messages`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: `Bearer ${wa.token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              messaging_product: 'whatsapp',
+              to: normalizedWaPhone,
+              type: 'text',
+              text: { preview_url: false, body: waText },
+            }),
+          }
+        );
+        if (!waRes.ok) {
+          const errText = await waRes.text();
+          results.push({
+            channel: 'whatsapp',
+            recipient: `+${normalizedWaPhone}`,
+            status: 'failed',
+            detail: `WhatsApp API error (${waRes.status}): ${errText.slice(0, 140)}`,
+          });
+        } else {
+          results.push({
+            channel: 'whatsapp',
+            recipient: `+${normalizedWaPhone}`,
+            status: 'sent',
+            detail: 'WhatsApp message accepted by Meta Cloud API.',
+          });
+        }
+      } catch (err) {
+        results.push({
+          channel: 'whatsapp',
+          recipient: `+${normalizedWaPhone}`,
+          status: 'failed',
+          detail: err instanceof Error ? err.message.slice(0, 180) : 'WhatsApp delivery error.',
+        });
+      }
+    }
+  }
+
+  res.json({ results });
+});
+
+// --- Live Courier Tracking API (Shiprocket, Delhivery, Blue Dart) ---
+let shiprocketTokenCache: { token: string; expiresAt: number } | null = null;
+
+async function getShiprocketToken(): Promise<string | null> {
+  const email = (process.env.SHIPROCKET_EMAIL || '').trim();
+  const password = (process.env.SHIPROCKET_PASSWORD || '').trim();
+  if (!email || !password) return null;
+  if (shiprocketTokenCache && Date.now() < shiprocketTokenCache.expiresAt) {
+    return shiprocketTokenCache.token;
+  }
+  const loginRes = await fetch('https://apiv2.shiprocket.in/v1/external/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+  if (!loginRes.ok) return null;
+  const data = (await loginRes.json()) as { token?: string };
+  if (!data.token) return null;
+  shiprocketTokenCache = { token: data.token, expiresAt: Date.now() + 8 * 60 * 60 * 1000 };
+  return data.token;
+}
+
+function mapCourierTextToStatus(raw: string): string | undefined {
+  const s = raw.toLowerCase();
+  if (s.includes('delivered') && !s.includes('out')) return 'delivered';
+  if (s.includes('out for delivery')) return 'out_for_delivery';
+  if (s.includes('transit') || s.includes('picked') || s.includes('dispatched') || s.includes('manifest')) {
+    return 'dispatched';
+  }
+  if (s.includes('rto') || s.includes('cancelled')) return 'cancelled';
+  return undefined;
+}
+
+app.get('/api/tracking/live', async (req: Request, res: Response) => {
+  const awb = typeof req.query.awb === 'string' ? req.query.awb.trim() : '';
+  const provider =
+    typeof req.query.provider === 'string'
+      ? req.query.provider.trim().toLowerCase()
+      : 'delhivery';
+
+  if (!/^[a-zA-Z0-9\-]{3,40}$/.test(awb)) {
+    res.status(400).json({ available: false, checkpoints: [], message: 'Invalid AWB format.' });
+    return;
+  }
+
+  const normalizedProvider = provider.includes('shiprocket')
+    ? 'shiprocket'
+    : provider.includes('blue')
+      ? 'bluedart'
+      : 'delhivery';
+
+  try {
+    if (normalizedProvider === 'delhivery') {
+      const token = (process.env.DELHIVERY_API_TOKEN || '').trim();
+      if (!token) {
+        res.json({
+          available: false,
+          provider: 'Delhivery',
+          awbNumber: awb,
+          currentStatus: '',
+          checkpoints: [],
+          message:
+            'Live tracking unavailable — Delhivery API token (DELHIVERY_API_TOKEN) is not configured yet.',
+        });
+        return;
+      }
+      const apiRes = await fetch(
+        `https://track.delhivery.com/api/v1/packages/json/?waybill=${encodeURIComponent(awb)}`,
+        { headers: { Authorization: `Token ${token}` } }
+      );
+      if (!apiRes.ok) {
+        res.json({
+          available: false,
+          provider: 'Delhivery',
+          awbNumber: awb,
+          currentStatus: '',
+          checkpoints: [],
+          message: 'Could not retrieve tracking updates from Delhivery right now.',
+        });
+        return;
+      }
+      const data = (await apiRes.json()) as {
+        ShipmentData?: Array<{
+          Shipment?: {
+            Status?: { Status?: string; StatusLocation?: string };
+            ExpectedDeliveryDate?: string;
+            Scans?: Array<{
+              ScanDetail?: {
+                ScanDateTime?: string;
+                Scan?: string;
+                Instructions?: string;
+                ScannedLocation?: string;
+              };
+            }>;
+          };
+        }>;
+      };
+      const shipment = data.ShipmentData?.[0]?.Shipment;
+      if (!shipment) {
+        res.json({
+          available: false,
+          provider: 'Delhivery',
+          awbNumber: awb,
+          currentStatus: '',
+          checkpoints: [],
+          message: 'No live scans found for this AWB number on Delhivery yet.',
+        });
+        return;
+      }
+      const scans = (shipment.Scans || []).map((s) => {
+        const dt = s.ScanDetail?.ScanDateTime ? new Date(s.ScanDetail.ScanDateTime) : null;
+        return {
+          date: dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleDateString('en-IN') : '—',
+          time:
+            dt && !Number.isNaN(dt.getTime())
+              ? dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+              : '—',
+          status: s.ScanDetail?.Instructions || s.ScanDetail?.Scan || 'Shipment update',
+          location: s.ScanDetail?.ScannedLocation || '—',
+        };
+      });
+      const currentStatus = shipment.Status?.Status || scans[0]?.status || '';
+      res.json({
+        available: true,
+        provider: 'Delhivery',
+        awbNumber: awb,
+        currentStatus,
+        mappedOrderStatus: mapCourierTextToStatus(currentStatus),
+        estimatedDelivery: shipment.ExpectedDeliveryDate || undefined,
+        checkpoints: scans.reverse(),
+      });
+      return;
+    }
+
+    if (normalizedProvider === 'shiprocket') {
+      const token = await getShiprocketToken();
+      if (!token) {
+        res.json({
+          available: false,
+          provider: 'Shiprocket',
+          awbNumber: awb,
+          currentStatus: '',
+          checkpoints: [],
+          message:
+            'Live tracking unavailable — Shiprocket API credentials (SHIPROCKET_EMAIL, SHIPROCKET_PASSWORD) are not configured yet.',
+        });
+        return;
+      }
+      const srRes = await fetch(
+        `https://apiv2.shiprocket.in/v1/external/courier/track/awb/${encodeURIComponent(awb)}`,
+        { headers: { Authorization: `Bearer ${token}` } }
+      );
+      if (!srRes.ok) {
+        res.json({
+          available: false,
+          provider: 'Shiprocket',
+          awbNumber: awb,
+          currentStatus: '',
+          checkpoints: [],
+          message: 'Could not retrieve tracking updates from Shiprocket right now.',
+        });
+        return;
+      }
+      const data = (await srRes.json()) as {
+        tracking_data?: {
+          shipment_track?: Array<{ current_status?: string; edd?: string }>;
+          shipment_track_activities?: Array<{
+            date?: string;
+            activity?: string;
+            location?: string;
+          }>;
+        };
+      };
+      const activities = (data.tracking_data?.shipment_track_activities || []).map((a) => {
+        const dt = a.date ? new Date(a.date) : null;
+        return {
+          date: dt && !Number.isNaN(dt.getTime()) ? dt.toLocaleDateString('en-IN') : a.date || '—',
+          time:
+            dt && !Number.isNaN(dt.getTime())
+              ? dt.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+              : '—',
+          status: a.activity || 'Tracking update',
+          location: a.location || '—',
+        };
+      });
+      const currentStatus =
+        data.tracking_data?.shipment_track?.[0]?.current_status || activities[0]?.status || '';
+      if (activities.length === 0 && !currentStatus) {
+        res.json({
+          available: false,
+          provider: 'Shiprocket',
+          awbNumber: awb,
+          currentStatus: '',
+          checkpoints: [],
+          message: 'No live scans found for this AWB number on Shiprocket yet.',
+        });
+        return;
+      }
+      res.json({
+        available: true,
+        provider: 'Shiprocket',
+        awbNumber: awb,
+        currentStatus,
+        mappedOrderStatus: mapCourierTextToStatus(currentStatus),
+        estimatedDelivery: data.tracking_data?.shipment_track?.[0]?.edd || undefined,
+        checkpoints: activities,
+      });
+      return;
+    }
+
+    // Blue Dart API integration
+    const bdKey = (process.env.BLUEDART_API_KEY || '').trim();
+    const bdSecret = (process.env.BLUEDART_CLIENT_SECRET || '').trim();
+    if (!bdKey || !bdSecret) {
+      res.json({
+        available: false,
+        provider: 'Blue Dart',
+        awbNumber: awb,
+        currentStatus: '',
+        checkpoints: [],
+        message:
+          'Live tracking unavailable — Blue Dart API credentials (BLUEDART_API_KEY, BLUEDART_CLIENT_SECRET) are not configured yet.',
+      });
+      return;
+    }
+    const bdRes = await fetch(
+      `https://apigateway.bluedart.com/in/transportation/tracking/v1/shipment?handler=tnt&action=custawbquery&awb=awb&numbers=${encodeURIComponent(awb)}&format=json&lickey=${encodeURIComponent(bdKey)}`,
+      { headers: { 'ClientID': bdKey, 'clientSecret': bdSecret } }
+    );
+    if (!bdRes.ok) {
+      res.json({
+        available: false,
+        provider: 'Blue Dart',
+        awbNumber: awb,
+        currentStatus: '',
+        checkpoints: [],
+        message: 'Could not retrieve live tracking from Blue Dart right now.',
+      });
+      return;
+    }
+    const bdData = (await bdRes.json()) as {
+      ShipmentData?: {
+        Shipment?: Array<{
+          Status?: string;
+          ExpectedDeliveryDate?: string;
+          Scans?: {
+            ScanDetail?: Array<{
+              ScanDate?: string;
+              ScanTime?: string;
+              Scan?: string;
+              ScannedLocation?: string;
+            }>;
+          };
+        }>;
+      };
+    };
+    const bdShip = bdData.ShipmentData?.Shipment?.[0];
+    const bdScans = (bdShip?.Scans?.ScanDetail || []).map((s) => ({
+      date: s.ScanDate || '—',
+      time: s.ScanTime || '—',
+      status: s.Scan || 'Shipment update',
+      location: s.ScannedLocation || '—',
+    }));
+    res.json({
+      available: bdScans.length > 0 || Boolean(bdShip?.Status),
+      provider: 'Blue Dart',
+      awbNumber: awb,
+      currentStatus: bdShip?.Status || '',
+      mappedOrderStatus: bdShip?.Status ? mapCourierTextToStatus(bdShip.Status) : undefined,
+      estimatedDelivery: bdShip?.ExpectedDeliveryDate || undefined,
+      checkpoints: bdScans,
+      message: bdScans.length === 0 ? 'No live scans returned by Blue Dart yet.' : undefined,
+    });
+  } catch {
+    res.json({
+      available: false,
+      provider: normalizedProvider,
+      awbNumber: awb,
+      currentStatus: '',
+      checkpoints: [],
+      message: 'Live courier API could not be reached right now.',
+    });
+  }
+});
+
+// Courier Webhook Receiver (guarded by COURIER_WEBHOOK_SECRET)
+app.post('/api/webhooks/courier/:provider', (req: Request, res: Response) => {
+  const secret = (process.env.COURIER_WEBHOOK_SECRET || '').trim();
+  if (!secret) {
+    res.status(503).json({ received: false, error: 'Courier webhook secret not configured.' });
+    return;
+  }
+  const provided = String(req.headers['x-webhook-secret'] || '').trim();
+  const a = Buffer.from(provided);
+  const b = Buffer.from(secret);
+  if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+    res.status(401).json({ received: false, error: 'Unauthorized webhook call.' });
+    return;
+  }
+  const provider = String(req.params.provider || '').toLowerCase();
+  if (!['delhivery', 'shiprocket', 'bluedart'].includes(provider)) {
+    res.status(400).json({ received: false, error: 'Unsupported courier provider.' });
+    return;
+  }
+  console.log(`Verified courier webhook received from ${provider}`);
+  res.json({ received: true, provider });
+});
+
+// Bounded cache for India Post lookups (fixed upstream host only)
+interface PostalApiOffice {
+  Name?: string;
+  District?: string;
+  State?: string;
+  Pincode?: string;
+}
+
+interface PostalApiResponse {
+  Status?: string;
+  PostOffice?: PostalApiOffice[] | null;
+}
+
+interface NormalizedLocation {
+  city: string;
+  state: string;
+  pinCode: string;
+  officeName: string;
+}
+
+const POSTAL_CACHE = new Map<string, { expiresAt: number; results: NormalizedLocation[] }>();
+const POSTAL_CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_POSTAL_CACHE = 200;
+
+function readPostalCache(key: string): NormalizedLocation[] | null {
+  const entry = POSTAL_CACHE.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    POSTAL_CACHE.delete(key);
+    return null;
+  }
+  return entry.results;
+}
+
+function writePostalCache(key: string, results: NormalizedLocation[]): void {
+  if (POSTAL_CACHE.size >= MAX_POSTAL_CACHE) {
+    const firstKey = POSTAL_CACHE.keys().next().value;
+    if (firstKey) POSTAL_CACHE.delete(firstKey);
+  }
+  POSTAL_CACHE.set(key, { expiresAt: Date.now() + POSTAL_CACHE_TTL_MS, results });
+}
+
+function normalizeOffices(raw: PostalApiResponse[] | unknown, maxItems: number): NormalizedLocation[] {
+  if (!Array.isArray(raw) || raw.length === 0) return [];
+  const first = raw[0] as PostalApiResponse;
+  if (first?.Status !== 'Success' || !Array.isArray(first.PostOffice)) return [];
+  const seen = new Set<string>();
+  const out: NormalizedLocation[] = [];
+
+  for (const office of first.PostOffice) {
+    const officeName = typeof office?.Name === 'string' ? office.Name.trim() : '';
+    const district = typeof office?.District === 'string' ? office.District.trim() : '';
+    const state = typeof office?.State === 'string' ? office.State.trim() : '';
+    const pinCode = typeof office?.Pincode === 'string' ? office.Pincode.trim() : '';
+    const city = district || officeName;
+    if (!city || !state || !/^[1-9][0-9]{5}$/.test(pinCode)) continue;
+    const dedupeKey = `${city.toLowerCase()}-${pinCode}`;
+    if (seen.has(dedupeKey)) continue;
+    seen.add(dedupeKey);
+    out.push({ city, state, pinCode, officeName });
+    if (out.length >= maxItems) break;
+  }
+  return out;
+}
+
+app.get('/api/postal/city', async (req: Request, res: Response) => {
+  const rawQuery = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+  if (!/^[a-zA-Z\s]{3,40}$/.test(rawQuery)) {
+    res.status(400).json({ results: [], error: 'City query must be 3 to 40 letters.' });
+    return;
+  }
+  const cacheKey = `city:${rawQuery.toLowerCase()}`;
+  const cached = readPostalCache(cacheKey);
+  if (cached) {
+    res.json({ results: cached });
+    return;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const upstream = await fetch(
+      `https://api.postalpincode.in/postoffice/${encodeURIComponent(rawQuery)}`,
+      { signal: controller.signal }
+    );
+    if (!upstream.ok) {
+      res.json({ results: [] });
+      return;
+    }
+    const payload = await upstream.json();
+    const results = normalizeOffices(payload, 20);
+    writePostalCache(cacheKey, results);
+    res.json({ results });
+  } catch {
+    res.json({ results: [] });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+app.get('/api/postal/pincode', async (req: Request, res: Response) => {
+  const pin = typeof req.query.pin === 'string' ? req.query.pin.trim() : '';
+  if (!/^[1-9][0-9]{5}$/.test(pin)) {
+    res.status(400).json({ results: [], error: 'PIN code must be 6 digits.' });
+    return;
+  }
+  const cacheKey = `pin:${pin}`;
+  const cached = readPostalCache(cacheKey);
+  if (cached) {
+    res.json({ results: cached });
+    return;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 4000);
+  try {
+    const upstream = await fetch(
+      `https://api.postalpincode.in/pincode/${encodeURIComponent(pin)}`,
+      { signal: controller.signal }
+    );
+    if (!upstream.ok) {
+      res.json({ results: [] });
+      return;
+    }
+    const payload = await upstream.json();
+    const results = normalizeOffices(payload, 15);
+    writePostalCache(cacheKey, results);
+    res.json({ results });
+  } catch {
+    res.json({ results: [] });
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
+async function startServer() {
+  if (!isProduction) {
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distDir = path.resolve(process.cwd(), 'dist');
+    const indexPath = path.join(distDir, 'index.html');
+    app.use(express.static(distDir));
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/api/')) {
+        res.status(404).json({ error: 'Not found' });
+        return;
+      }
+      if (fs.existsSync(indexPath)) {
+        res.sendFile(indexPath);
+      } else {
+        res.status(503).send('Build output not found.');
+      }
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Bawa & Co. server running on http://localhost:${PORT}`);
+  });
+}
+
+void startServer();

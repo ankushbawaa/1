@@ -1,0 +1,197 @@
+import { Heart } from 'lucide-react';
+import { Product, formatINR, getSavingsPercent } from '../types';
+import { ResilientImage } from './ResilientImage';
+
+interface ProductGridCardProps {
+  product: Product;
+  chosenFinish: string;
+  badgeNote?: string;
+  wishlisted?: boolean;
+  onToggleWishlist?: (productId: string) => void;
+  onSelectFinish: (productId: string, finishLabel: string) => void;
+  onOpenDetail: (product: Product) => void;
+  onAddToBag: (product: Product, finish: string, quantity: number) => void;
+  onBookNow: (product: Product, finish: string, quantity: number) => void;
+}
+
+export function ProductGridCard({
+  product,
+  chosenFinish,
+  badgeNote,
+  wishlisted = false,
+  onToggleWishlist,
+  onSelectFinish,
+  onOpenDetail,
+  onAddToBag,
+  onBookNow,
+}: ProductGridCardProps) {
+  const displayTag = badgeNote || product.tag;
+  const hoverImage = product.galleryImages?.[0];
+  const savingsPct = getSavingsPercent(product);
+  const stockQty = product.stockQty ?? 12;
+  const isSoldOut = stockQty <= 0;
+  const isLowStock = stockQty > 0 && stockQty <= 3;
+
+  return (
+    <article className="group h-full flex flex-col">
+      {/* Gallery plate image — swaps subtly to on-ear scale portrait on hover */}
+      <div className="relative mb-4">
+        <button
+          type="button"
+          onClick={() => onOpenDetail(product)}
+          className="relative block w-full aspect-[4/5] bg-[#EFEDE7] overflow-hidden text-left"
+          aria-label={`View details for ${product.name}`}
+        >
+          <ResilientImage
+            src={product.image}
+            alt={product.name}
+            fallbackLabel={product.name}
+            className={`w-full h-full object-cover transition-all duration-700 ease-out ${
+              hoverImage
+                ? 'group-hover:opacity-0 group-hover:scale-[1.03]'
+                : 'group-hover:scale-[1.035]'
+            }`}
+          />
+          {hoverImage && (
+            <ResilientImage
+              src={hoverImage}
+              alt={`${product.name} worn on ear`}
+              fallbackLabel={product.name}
+              className="absolute inset-0 w-full h-full object-cover object-top opacity-0 transition-opacity duration-700 ease-out group-hover:opacity-100"
+            />
+          )}
+        </button>
+
+        {onToggleWishlist && (
+          <button
+            type="button"
+            onClick={() => onToggleWishlist(product.id)}
+            aria-label={
+              wishlisted
+                ? `Remove ${product.name} from wishlist`
+                : `Save ${product.name} to wishlist`
+            }
+            aria-pressed={wishlisted}
+            className="absolute top-3 right-3 w-9 h-9 flex items-center justify-center bg-[#F8F6F1]/90 border border-[#DDD8CF] text-[#141311] hover:border-[#8A6D3B] transition-colors"
+          >
+            <Heart
+              className={`w-4 h-4 ${
+                wishlisted ? 'fill-[#8A6D3B] text-[#8A6D3B]' : 'text-[#141311]'
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+        )}
+
+        {isSoldOut && (
+          <span className="absolute bottom-3 left-3 px-2.5 py-1 bg-[#141311] text-[#F8F6F1] text-[10px] uppercase tracking-[0.14em] font-medium">
+            Sold Out
+          </span>
+        )}
+      </div>
+
+      {/* Quiet unboxed editorial caption */}
+      <div className="flex-1 flex flex-col">
+        <div className="flex items-center justify-between gap-2 text-[11px] tracking-[0.06em] text-[#5A554E] mb-1.5">
+          <span>
+            {product.category}
+            <span aria-hidden="true" className="mx-1.5">
+              ·
+            </span>
+            {product.weightGrams}g
+          </span>
+          {isLowStock ? (
+            <span className="text-[#8A6D3B] font-medium whitespace-nowrap">
+              Only {stockQty} left
+            </span>
+          ) : savingsPct > 0 ? (
+            <span className="text-[#8A6D3B] font-medium whitespace-nowrap">
+              Save {savingsPct}%
+            </span>
+          ) : (
+            displayTag && (
+              <span className="text-[#8A6D3B] font-medium whitespace-nowrap">
+                {displayTag}
+              </span>
+            )
+          )}
+        </div>
+
+        <h3 className="font-serif text-[21px] text-[#141311] leading-snug mb-1">
+          <button
+            type="button"
+            onClick={() => onOpenDetail(product)}
+            className="text-left hover:underline underline-offset-4 decoration-[#8A6D3B]"
+          >
+            {product.name}
+          </button>
+        </h3>
+
+        <p className="text-[13px] text-[#5A554E] leading-relaxed mb-4 line-clamp-2">
+          {product.shortNote}
+        </p>
+
+        <div className="mt-auto space-y-3.5 pt-3 border-t border-[#DDD8CF]">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2 min-w-0">
+              {product.finishes.map((finish) => {
+                const isActive = chosenFinish === finish.label;
+                return (
+                  <button
+                    key={finish.label}
+                    type="button"
+                    title={finish.label}
+                    aria-label={`Select ${finish.label} finish for ${product.name}`}
+                    onClick={() => onSelectFinish(product.id, finish.label)}
+                    className={`w-4 h-4 rounded-full border p-[2px] transition-colors shrink-0 ${
+                      isActive
+                        ? 'border-[#141311]'
+                        : 'border-transparent hover:border-[#8A6D3B]'
+                    }`}
+                  >
+                    <span
+                      className="block w-full h-full rounded-full border border-black/15"
+                      style={{ backgroundColor: finish.swatchHex }}
+                    />
+                  </button>
+                );
+              })}
+              <span className="text-xs text-[#5A554E] truncate">
+                {chosenFinish}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-1.5 shrink-0 tabular-nums">
+              {product.compareAtPrice && product.compareAtPrice > product.price && (
+                <span className="text-xs text-[#767067] line-through">
+                  {formatINR(product.compareAtPrice)}
+                </span>
+              )}
+              <span className="text-[15px] font-medium text-[#141311]">
+                {formatINR(product.price)}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              disabled={isSoldOut}
+              onClick={() => onAddToBag(product, chosenFinish, 1)}
+              className="py-2.5 px-3 border border-[#141311] text-[#141311] text-xs tracking-[0.04em] font-medium hover:bg-[#EFEDE7] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {isSoldOut ? 'Unavailable' : 'Add to Bag'}
+            </button>
+            <button
+              type="button"
+              disabled={isSoldOut}
+              onClick={() => onBookNow(product, chosenFinish, 1)}
+              className="py-2.5 px-3 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.04em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              {isSoldOut ? 'Sold Out' : 'Book Order'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+}

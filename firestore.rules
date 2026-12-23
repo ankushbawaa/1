@@ -1,0 +1,590 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'ankushjibawa@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidImageUrl(url) {
+      return url is string && url.size() >= 2 && url.size() <= 400 && (
+        url.matches('^https://.*') ||
+        url.matches('^/(src/assets|assets|uploads)/.*')
+      );
+    }
+
+    function isValidStoreSettings(data) {
+      return data.keys().hasAll([
+          'merchantName', 'heroKicker', 'heroTitle', 'heroSubtitle',
+          'announcementText', 'paymentLinkUrl', 'contactPhone',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'merchantName', 'heroKicker', 'heroTitle', 'heroSubtitle',
+          'announcementText', 'paymentLinkUrl', 'contactPhone',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.merchantName is string && data.merchantName.size() >= 2 && data.merchantName.size() <= 80 &&
+        data.heroKicker is string && data.heroKicker.size() <= 100 &&
+        data.heroTitle is string && data.heroTitle.size() >= 4 && data.heroTitle.size() <= 120 &&
+        data.heroSubtitle is string && data.heroSubtitle.size() <= 300 &&
+        data.announcementText is string && data.announcementText.size() <= 140 &&
+        data.paymentLinkUrl is string && data.paymentLinkUrl.size() <= 300 &&
+        (data.paymentLinkUrl == '' || data.paymentLinkUrl.matches('^https://.*')) &&
+        data.contactPhone is string && data.contactPhone.size() <= 20 &&
+        data.contactPhone.matches('^[0-9+\\-\\s()]*$') &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll([
+          'authorUid', 'authorName', 'productId', 'productName',
+          'rating', 'comment', 'verifiedBuyer', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'authorUid', 'authorName', 'productId', 'productName',
+          'orderId', 'orderNumber', 'orderLookupKey', 'rating', 'comment', 'photoUrl',
+          'verifiedBuyer', 'hidden', 'createdAt'
+        ]) &&
+        data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+        data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60 &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 64 &&
+        data.productId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.productName is string && data.productName.size() >= 2 && data.productName.size() <= 100 &&
+        (!('orderId' in data) || (data.orderId is string && data.orderId.size() <= 128)) &&
+        (!('orderNumber' in data) || (data.orderNumber is string && data.orderNumber.size() <= 24)) &&
+        (!('orderLookupKey' in data) || (data.orderLookupKey is string && data.orderLookupKey.size() <= 64)) &&
+        data.rating is int && data.rating >= 1 && data.rating <= 5 &&
+        data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 800 &&
+        (!('photoUrl' in data) || data.photoUrl == '' || isValidImageUrl(data.photoUrl)) &&
+        (!('hidden' in data) || data.hidden is bool) &&
+        data.verifiedBuyer is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOrderItem(item) {
+      return item is map &&
+        item.keys().hasAll(['productId', 'productName', 'finish', 'unitPrice', 'quantity']) &&
+        item.keys().hasOnly(['productId', 'productName', 'finish', 'unitPrice', 'quantity', 'hsnCode', 'gstRate']) &&
+        item.productId is string && item.productId.size() >= 1 && item.productId.size() <= 64 &&
+        item.productName is string && item.productName.size() >= 2 && item.productName.size() <= 100 &&
+        item.finish is string && item.finish.size() >= 2 && item.finish.size() <= 50 &&
+        (item.unitPrice is int || item.unitPrice is float) && item.unitPrice > 0 && item.unitPrice <= 100000 &&
+        item.quantity is int && item.quantity >= 1 && item.quantity <= 20;
+    }
+
+    function isValidOrder(data) {
+      let discountAmt = ('discountAmount' in data) ? data.discountAmount : 0;
+      return data.keys().hasAll([
+          'orderNumber', 'customerUid', 'customerName', 'customerEmail',
+          'customerPhone', 'deliveryAddress', 'city', 'postalCode',
+          'paymentMethod', 'paymentRef', 'razorpayOrderId', 'status', 'items',
+          'subtotal', 'shippingFee', 'giftPack', 'giftPackFee', 'totalAmount', 'notes',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderNumber', 'customerUid', 'isGuest', 'customerName', 'customerEmail',
+          'customerPhone', 'deliveryAddress', 'city', 'postalCode', 'shippingState',
+          'billingSameAsShipping', 'billingAddress', 'billingCity', 'billingPostalCode', 'billingState',
+          'paymentMethod', 'paymentStatus', 'paymentRef', 'razorpayOrderId',
+          'refundId', 'refundStatus', 'status', 'items',
+          'subtotal', 'shippingFee', 'giftPack', 'giftPackFee',
+          'discountCode', 'discountAmount', 'totalAmount', 'notes',
+          'whatsappOptIn', 'awbNumber', 'courierName', 'invoiceNumber', 'invoiceId',
+          'cancelReason', 'returnStatus', 'returnReason', 'deliveredAt',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.orderNumber is string && data.orderNumber.size() <= 24 &&
+        data.orderNumber.matches('^BC-[0-9]{6}$') &&
+        data.customerUid is string && data.customerUid.size() >= 1 && data.customerUid.size() <= 128 &&
+        (!('isGuest' in data) || data.isGuest is bool) &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 80 &&
+        data.customerEmail is string && data.customerEmail.size() <= 120 &&
+        data.customerPhone is string && data.customerPhone.size() >= 7 && data.customerPhone.size() <= 20 &&
+        data.customerPhone.matches('^[0-9+\\-\\s()]+$') &&
+        data.deliveryAddress is string && data.deliveryAddress.size() >= 8 && data.deliveryAddress.size() <= 260 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.postalCode is string && data.postalCode.size() >= 4 && data.postalCode.size() <= 12 &&
+        data.postalCode.matches('^[a-zA-Z0-9\\s\\-]+$') &&
+        data.paymentMethod in ['razorpay', 'cod'] &&
+        (!('paymentStatus' in data) || data.paymentStatus in ['pending', 'paid', 'failed', 'refunded']) &&
+        data.paymentRef is string && data.paymentRef.size() <= 80 &&
+        data.razorpayOrderId is string && data.razorpayOrderId.size() <= 80 &&
+        (!('refundId' in data) || (data.refundId is string && data.refundId.size() <= 80)) &&
+        (!('refundStatus' in data) || data.refundStatus in ['none', 'pending', 'processed', 'failed']) &&
+        data.status in ['pending', 'payment_verified', 'dispatched', 'out_for_delivery', 'delivered', 'cancelled', 'returned'] &&
+        data.items is list && data.items.size() >= 1 && data.items.size() <= 10 &&
+        isValidOrderItem(data.items[0]) &&
+        (data.subtotal is int || data.subtotal is float) && data.subtotal >= 0 && data.subtotal <= 500000 &&
+        (data.shippingFee is int || data.shippingFee is float) && data.shippingFee >= 0 && data.shippingFee <= 5000 &&
+        data.giftPack is bool &&
+        ((data.giftPack == true && data.giftPackFee == 100) || (data.giftPack == false && data.giftPackFee == 0)) &&
+        (!('discountCode' in data) || (data.discountCode is string && data.discountCode.size() <= 32)) &&
+        ((discountAmt is int || discountAmt is float) && discountAmt >= 0 && discountAmt <= data.subtotal) &&
+        (data.totalAmount is int || data.totalAmount is float) && data.totalAmount >= 0 && data.totalAmount <= 505100 &&
+        data.totalAmount == data.subtotal + data.shippingFee + data.giftPackFee - discountAmt &&
+        data.notes is string && data.notes.size() <= 400 &&
+        (!('whatsappOptIn' in data) || data.whatsappOptIn is bool) &&
+        (!('awbNumber' in data) || (data.awbNumber is string && data.awbNumber.size() <= 40 && data.awbNumber.matches('^[a-zA-Z0-9\\-]*$'))) &&
+        (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 60)) &&
+        (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 64)) &&
+        (!('invoiceId' in data) || (data.invoiceId is string && data.invoiceId.size() <= 128)) &&
+        (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 300)) &&
+        (!('returnStatus' in data) || data.returnStatus in ['none', 'requested', 'approved', 'rejected', 'refunded']) &&
+        (!('returnReason' in data) || (data.returnReason is string && data.returnReason.size() <= 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPublicTracking(data, orderNumber) {
+      return data.keys().hasAll([
+          'orderNumber', 'status', 'city', 'paymentMethod',
+          'itemsCount', 'awbNumber', 'courierName', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderNumber', 'status', 'city', 'paymentMethod',
+          'itemsCount', 'awbNumber', 'courierName', 'updatedAt'
+        ]) &&
+        data.orderNumber == orderNumber &&
+        data.orderNumber.matches('^BC-[0-9]{6}$') &&
+        data.status in ['pending', 'payment_verified', 'dispatched', 'out_for_delivery', 'delivered', 'cancelled', 'returned'] &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.paymentMethod in ['razorpay', 'cod'] &&
+        data.itemsCount is int && data.itemsCount >= 1 && data.itemsCount <= 100 &&
+        data.awbNumber is string && data.awbNumber.size() <= 40 && data.awbNumber.matches('^[a-zA-Z0-9\\-]*$') &&
+        data.courierName is string && data.courierName.size() <= 60 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProductFinish(f) {
+      return f is map &&
+        f.keys().hasAll(['label', 'swatchHex']) &&
+        f.keys().hasOnly(['label', 'swatchHex']) &&
+        f.label is string && f.label.size() >= 1 && f.label.size() <= 50 &&
+        f.swatchHex is string && f.swatchHex.size() == 7 &&
+        f.swatchHex.matches('^#[0-9a-fA-F]{6}$');
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll([
+          'name', 'category', 'price', 'weightGrams', 'dropLengthMm',
+          'material', 'tag', 'image', 'shortNote', 'description',
+          'careNote', 'finishes', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'category', 'price', 'compareAtPrice', 'stockQty',
+          'hsnCode', 'gstRate',
+          'weightGrams', 'dropLengthMm', 'material', 'tag', 'image',
+          'galleryImages', 'shortNote', 'description', 'careNote',
+          'finishes', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
+        data.category in ['Bridal Kundan', 'Antique Gold', 'Pearl Drop', 'Meenakari', 'Oxidized Silver'] &&
+        (data.price is int || data.price is float) && data.price > 0 && data.price <= 250000 &&
+        (!('compareAtPrice' in data) || ((data.compareAtPrice is int || data.compareAtPrice is float) && data.compareAtPrice >= 0 && data.compareAtPrice <= 500000)) &&
+        (!('stockQty' in data) || (data.stockQty is int && data.stockQty >= 0 && data.stockQty <= 1000)) &&
+        (!('hsnCode' in data) || (data.hsnCode is string && data.hsnCode.size() <= 16)) &&
+        (!('gstRate' in data) || ((data.gstRate is int || data.gstRate is float) && data.gstRate >= 0 && data.gstRate <= 28)) &&
+        (data.weightGrams is int || data.weightGrams is float) && data.weightGrams > 0 && data.weightGrams <= 500 &&
+        (data.dropLengthMm is int || data.dropLengthMm is float) && data.dropLengthMm > 0 && data.dropLengthMm <= 300 &&
+        data.material is string && data.material.size() >= 2 && data.material.size() <= 160 &&
+        data.tag is string && data.tag.size() <= 32 &&
+        isValidImageUrl(data.image) &&
+        (!('galleryImages' in data) || (data.galleryImages is list && data.galleryImages.size() <= 6)) &&
+        data.shortNote is string && data.shortNote.size() >= 2 && data.shortNote.size() <= 140 &&
+        data.description is string && data.description.size() >= 5 && data.description.size() <= 600 &&
+        data.careNote is string && data.careNote.size() <= 220 &&
+        data.finishes is list && data.finishes.size() >= 1 && data.finishes.size() <= 6 &&
+        isValidProductFinish(data.finishes[0]) &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedBy == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCoupon(data, code) {
+      return data.keys().hasAll(['code', 'type', 'value', 'minSubtotal', 'active', 'description', 'updatedAt']) &&
+        data.keys().hasOnly(['code', 'type', 'value', 'minSubtotal', 'active', 'description', 'updatedAt']) &&
+        data.code == code &&
+        data.code.size() >= 3 && data.code.size() <= 24 &&
+        data.code.matches('^[A-Z0-9\\-]+$') &&
+        data.type in ['percent', 'flat'] &&
+        (data.value is int || data.value is float) && data.value > 0 && data.value <= 50000 &&
+        (data.minSubtotal is int || data.minSubtotal is float) && data.minSubtotal >= 0 && data.minSubtotal <= 500000 &&
+        data.active is bool &&
+        data.description is string && data.description.size() <= 120 &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Admins Lookup ---
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isSignedIn() && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    // --- Store Settings ---
+    match /storeSettings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'public';
+      allow list: if false;
+      allow create, update: if (
+        isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'public' &&
+        isValidStoreSettings(incoming()) &&
+        incoming().updatedAt == request.time
+      );
+      allow delete: if false;
+    }
+
+    // --- GST & Invoice Settings (Public get for invoice breakdown; admin write only) ---
+    match /gstSettings/{settingId} {
+      allow get: if settingId == 'public';
+      allow list: if false;
+      allow create, update: if (
+        isAdmin() &&
+        settingId == 'public' &&
+        incoming().businessName is string && incoming().businessName.size() >= 2 && incoming().businessName.size() <= 100 &&
+        incoming().gstRegistered is bool &&
+        incoming().gstin is string && incoming().gstin.size() <= 20 &&
+        incoming().invoicePrefix is string && incoming().invoicePrefix.size() >= 1 && incoming().invoicePrefix.size() <= 10 &&
+        (incoming().defaultGstRate is int || incoming().defaultGstRate is float) && incoming().defaultGstRate >= 0 && incoming().defaultGstRate <= 28 &&
+        (incoming().shippingGstRate is int || incoming().shippingGstRate is float) && incoming().shippingGstRate >= 0 && incoming().shippingGstRate <= 28 &&
+        incoming().returnWindowDays is int && incoming().returnWindowDays >= 0 && incoming().returnWindowDays <= 60 &&
+        incoming().updatedAt == request.time
+      );
+      allow delete: if false;
+    }
+
+    // --- Sequential Counters (Atomic invoice numbering via transaction) ---
+    match /counters/{counterId} {
+      allow get: if counterId.matches('^invoices_[0-9]{2}-[0-9]{2}$') || isAdmin();
+      allow list: if false;
+      allow create: if (
+        counterId.matches('^invoices_[0-9]{2}-[0-9]{2}$') &&
+        incoming().keys().hasAll(['seq', 'updatedAt']) &&
+        incoming().seq == 1 &&
+        incoming().updatedAt == request.time
+      );
+      allow update: if (
+        counterId.matches('^invoices_[0-9]{2}-[0-9]{2}$') &&
+        incoming().keys().hasAll(['seq', 'updatedAt']) &&
+        incoming().seq is int &&
+        incoming().seq == existing().seq + 1 &&
+        incoming().updatedAt == request.time
+      );
+      allow delete: if false;
+    }
+
+    // --- Notification Settings (Public get for client dispatch flags; admin write) ---
+    match /notificationSettings/{settingId} {
+      allow get: if settingId == 'default';
+      allow list: if false;
+      allow create, update: if isAdmin() && settingId == 'default';
+      allow delete: if false;
+    }
+
+    // --- Notification Logs (Append on dispatch; admin read/delete) ---
+    match /notificationLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if (
+        isValidId(logId) &&
+        incoming().keys().hasAll(['orderNumber', 'event', 'channel', 'recipient', 'status', 'detail', 'createdAtIso', 'createdAt']) &&
+        incoming().orderNumber is string && incoming().orderNumber.matches('^BC-[0-9]{6}$') &&
+        incoming().channel in ['email', 'whatsapp'] &&
+        incoming().status in ['sent', 'failed', 'skipped', 'not_configured'] &&
+        incoming().detail is string && incoming().detail.size() <= 240 &&
+        incoming().createdAt == request.time
+      );
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(logId);
+    }
+
+    // --- Courier Settings (Admin read/write; public get for provider selection) ---
+    match /courierSettings/{settingId} {
+      allow get: if settingId == 'default';
+      allow list: if false;
+      allow create, update: if isAdmin() && settingId == 'default';
+      allow delete: if false;
+    }
+
+    // --- Products ---
+    match /products/{productId} {
+      allow get: if isValidId(productId);
+      allow list: if true;
+      allow create, update: if (
+        isAdmin() &&
+        isValidId(productId) &&
+        isValidProduct(incoming()) &&
+        incoming().updatedAt == request.time
+      );
+      allow delete: if isAdmin() && isValidId(productId);
+    }
+
+    // --- Reviews (Automatic Verified Buyer tied to real delivered orderLookup record) ---
+    match /reviews/{reviewId} {
+      allow get: if isValidId(reviewId);
+      allow list: if true;
+      allow create: if (
+        isValidId(reviewId) &&
+        isValidReview(incoming()) &&
+        incoming().createdAt == request.time &&
+        (
+          (
+            isVerifiedUser() &&
+            incoming().authorUid == request.auth.uid &&
+            incoming().verifiedBuyer == false
+          ) ||
+          (
+            incoming().verifiedBuyer == true &&
+            incoming().orderLookupKey is string &&
+            incoming().orderLookupKey.matches('^[a-f0-9]{64}$') &&
+            reviewId == incoming().orderLookupKey + '_' + incoming().productId &&
+            exists(/databases/$(database)/documents/orderLookups/$(incoming().orderLookupKey)) &&
+            get(/databases/$(database)/documents/orderLookups/$(incoming().orderLookupKey)).data.status == 'delivered' &&
+            get(/databases/$(database)/documents/orderLookups/$(incoming().orderLookupKey)).data.returnStatus != 'refunded' &&
+            get(/databases/$(database)/documents/orderLookups/$(incoming().orderLookupKey)).data.orderNumber == incoming().orderNumber
+          )
+        )
+      );
+      allow update: if (
+        isValidReview(incoming()) &&
+        isVerifiedUser() &&
+        isValidId(reviewId) &&
+        incoming().authorUid == existing().authorUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().verifiedBuyer == existing().verifiedBuyer &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'comment'])
+          ) ||
+          (
+            existing().authorUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'rating', 'comment', 'photoUrl'])
+          )
+        )
+      );
+      allow delete: if (
+        isVerifiedUser() &&
+        isValidId(reviewId) &&
+        (isAdmin() || existing().authorUid == request.auth.uid)
+      );
+    }
+
+    // --- Orders (Supports BOTH Google-authenticated AND Guest Checkout; strict PII isolation) ---
+    match /orders/{orderId} {
+      allow get: if (
+        isVerifiedUser() &&
+        isValidId(orderId) &&
+        (existing().customerUid == request.auth.uid || isAdmin())
+      );
+      allow list: if (
+        isVerifiedUser() &&
+        (resource.data.customerUid == request.auth.uid || isAdmin())
+      );
+      allow create: if (
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().status in ['pending', 'payment_verified'] &&
+        (!('awbNumber' in incoming()) || incoming().awbNumber == '') &&
+        (!('courierName' in incoming()) || incoming().courierName == '') &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isVerifiedUser() && incoming().customerUid == request.auth.uid) ||
+          (incoming().customerUid == 'guest' && incoming().isGuest == true)
+        )
+      );
+      allow update: if (
+        isValidOrder(incoming()) &&
+        isAdmin() &&
+        isValidId(orderId) &&
+        incoming().customerUid == existing().customerUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().updatedAt == request.time
+      );
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // --- Invoices (Unique sequential invoice tied to order; get by ID or admin list) ---
+    match /invoices/{invoiceId} {
+      allow get: if isValidId(invoiceId) && (
+        isAdmin() ||
+        (isVerifiedUser() && resource.data.customerUid == request.auth.uid) ||
+        resource.data.isGuest == true
+      );
+      allow list: if isAdmin();
+      allow create: if (
+        isValidId(invoiceId) &&
+        incoming().invoiceNumber is string && incoming().invoiceNumber.size() >= 3 && incoming().invoiceNumber.size() <= 64 &&
+        incoming().orderNumber is string && incoming().orderNumber.matches('^BC-[0-9]{6}$') &&
+        incoming().invoiceSequence is int && incoming().invoiceSequence >= 1 &&
+        incoming().invoiceType in ['tax_invoice', 'bill_of_supply'] &&
+        incoming().createdAt == request.time &&
+        (isAdmin() || (isVerifiedUser() && incoming().customerUid == request.auth.uid) || incoming().customerUid == 'guest')
+      );
+      allow update: if isAdmin() && isValidId(invoiceId);
+      allow delete: if isAdmin() && isValidId(invoiceId);
+    }
+
+    // --- Compound-Key Order Lookups (SHA-256 of orderNumber:phone10 — exact get only, no list) ---
+    match /orderLookups/{lookupKey} {
+      allow get: if lookupKey.matches('^[a-f0-9]{64}$');
+      allow list: if false;
+      allow create: if (
+        lookupKey.matches('^[a-f0-9]{64}$') &&
+        incoming().orderNumber is string && incoming().orderNumber.matches('^BC-[0-9]{6}$') &&
+        incoming().orderId is string && incoming().orderId.size() >= 1 &&
+        incoming().updatedAt == request.time
+      );
+      allow update: if (
+        lookupKey.matches('^[a-f0-9]{64}$') &&
+        incoming().orderNumber == existing().orderNumber &&
+        incoming().orderId == existing().orderId &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Self-service cancellation (only before dispatch)
+            existing().status in ['pending', 'payment_verified'] &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'updatedAt'])
+          ) ||
+          (
+            // Self-service return request (only after delivery)
+            existing().status == 'delivered' &&
+            incoming().returnStatus == 'requested' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['returnStatus', 'returnReason', 'updatedAt'])
+          )
+        )
+      );
+      allow delete: if isAdmin() && lookupKey.matches('^[a-f0-9]{64}$');
+    }
+
+    // --- Return & Cancel Requests (Customer create via Track Order; admin read/manage) ---
+    match /returnRequests/{reqId} {
+      allow get, list: if isAdmin();
+      allow create: if (
+        isValidId(reqId) &&
+        incoming().orderNumber is string && incoming().orderNumber.matches('^BC-[0-9]{6}$') &&
+        incoming().orderLookupKey is string && incoming().orderLookupKey.matches('^[a-f0-9]{64}$') &&
+        exists(/databases/$(database)/documents/orderLookups/$(incoming().orderLookupKey)) &&
+        incoming().reason is string && incoming().reason.size() >= 3 && incoming().reason.size() <= 160 &&
+        incoming().details is string && incoming().details.size() <= 500 &&
+        incoming().status == 'requested' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time
+      );
+      allow update, delete: if isAdmin() && isValidId(reqId);
+    }
+
+    // --- PII-Free Public Order Tracking (Guest get by exact Order ID only; no list) ---
+    match /publicTracking/{orderNumber} {
+      allow get: if isValidId(orderNumber) && orderNumber.matches('^BC-[0-9]{6}$');
+      allow list: if false;
+      allow create: if (
+        isValidId(orderNumber) &&
+        isValidPublicTracking(incoming(), orderNumber) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().status in ['pending', 'payment_verified'] &&
+            incoming().awbNumber == '' &&
+            incoming().courierName == ''
+          )
+        )
+      );
+      allow update: if (
+        isValidId(orderNumber) &&
+        isValidPublicTracking(incoming(), orderNumber) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().status in ['pending', 'payment_verified'] &&
+            incoming().status == 'cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        )
+      );
+      allow delete: if isAdmin() && isValidId(orderNumber);
+    }
+
+    // --- PII-Free AWB -> Order ID lookup (Guest get by exact AWB only; no list) ---
+    match /awbIndex/{awbNumber} {
+      allow get: if isValidId(awbNumber) && awbNumber.size() >= 3 && awbNumber.size() <= 40;
+      allow list: if false;
+      allow create, update: if (
+        isAdmin() &&
+        isValidId(awbNumber) &&
+        incoming().keys().hasAll(['awbNumber', 'orderNumber', 'updatedAt']) &&
+        incoming().keys().hasOnly(['awbNumber', 'orderNumber', 'updatedAt']) &&
+        incoming().awbNumber == awbNumber &&
+        incoming().orderNumber is string && incoming().orderNumber.matches('^BC-[0-9]{6}$') &&
+        incoming().updatedAt == request.time
+      );
+      allow delete: if isAdmin() && isValidId(awbNumber);
+    }
+
+    // --- Promo Coupons (Guest exact-code get only; admin list/manage) ---
+    match /coupons/{code} {
+      allow get: if isValidId(code) && code.matches('^[A-Z0-9\\-]+$');
+      allow list: if isAdmin();
+      allow create, update: if (
+        isAdmin() &&
+        isValidId(code) &&
+        isValidCoupon(incoming(), code) &&
+        incoming().updatedAt == request.time
+      );
+      allow delete: if isAdmin() && isValidId(code);
+    }
+
+    // --- Newsletter Subscribers (Public write-only; admin read/delete) ---
+    match /newsletterSubscribers/{subId} {
+      allow get, list: if isAdmin();
+      allow create: if (
+        isValidId(subId) &&
+        incoming().keys().hasAll(['email', 'createdAt']) &&
+        incoming().keys().hasOnly(['email', 'createdAt']) &&
+        incoming().email is string &&
+        incoming().email.size() >= 5 &&
+        incoming().email.size() <= 120 &&
+        incoming().email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        incoming().createdAt == request.time
+      );
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(subId);
+    }
+  }
+}

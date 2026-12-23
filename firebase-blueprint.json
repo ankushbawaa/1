@@ -1,0 +1,170 @@
+{
+  "entities": {
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Public boutique storefront text, announcement, contact, and Razorpay hosted link configuration editable only by the store owner.",
+      "type": "object",
+      "properties": {
+        "merchantName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "heroKicker": { "type": "string", "maxLength": 100 },
+        "heroTitle": { "type": "string", "minLength": 4, "maxLength": 120 },
+        "heroSubtitle": { "type": "string", "maxLength": 300 },
+        "announcementText": { "type": "string", "maxLength": 140 },
+        "paymentLinkUrl": { "type": "string", "maxLength": 300 },
+        "contactPhone": { "type": "string", "maxLength": 20, "pattern": "^[0-9+\\-\\s()]*$" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "merchantName", "heroKicker", "heroTitle", "heroSubtitle",
+        "announcementText", "paymentLinkUrl", "contactPhone", "updatedBy", "updatedAt"
+      ]
+    },
+    "Review": {
+      "title": "Review",
+      "description": "Public customer feedback and rating for a jhumka purchase.",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "minLength": 2, "maxLength": 60 },
+        "productId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "productName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "rating": { "type": "number" },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "photoUrl": { "type": "string", "maxLength": 400 },
+        "verifiedBuyer": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "productId", "productName", "rating", "comment", "verifiedBuyer", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Booked jhumka order containing buyer delivery PII, strictly accessible only to the buyer and store admin.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 24, "pattern": "^BC-[0-9]{6}$" },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "customerEmail": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "minLength": 7, "maxLength": 20, "pattern": "^[0-9+\\-\\s()]+$" },
+        "deliveryAddress": { "type": "string", "minLength": 8, "maxLength": 260 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "postalCode": { "type": "string", "minLength": 4, "maxLength": 12, "pattern": "^[a-zA-Z0-9\\s\\-]+$" },
+        "paymentMethod": { "type": "string", "enum": ["razorpay", "cod"] },
+        "paymentRef": { "type": "string", "maxLength": 80 },
+        "razorpayOrderId": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "payment_verified", "dispatched", "delivered", "cancelled"] },
+        "items": { "type": "array" },
+        "subtotal": { "type": "number" },
+        "shippingFee": { "type": "number" },
+        "giftPack": { "type": "boolean" },
+        "giftPackFee": { "type": "number" },
+        "discountCode": { "type": "string", "maxLength": 32 },
+        "discountAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 400 },
+        "awbNumber": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9\\-]*$" },
+        "courierName": { "type": "string", "maxLength": 60 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderNumber", "customerUid", "customerName", "customerEmail", "customerPhone",
+        "deliveryAddress", "city", "postalCode", "paymentMethod", "paymentRef",
+        "razorpayOrderId", "status", "items", "subtotal", "shippingFee", "giftPack",
+        "giftPackFee", "totalAmount", "notes", "createdAt", "updatedAt"
+      ]
+    },
+    "PublicTracking": {
+      "title": "PublicTracking",
+      "description": "PII-free public order status mirror allowing guest Order ID tracking without exposing buyer details.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "maxLength": 24, "pattern": "^BC-[0-9]{6}$" },
+        "status": { "type": "string", "enum": ["pending", "payment_verified", "dispatched", "delivered", "cancelled"] },
+        "city": { "type": "string", "maxLength": 80 },
+        "paymentMethod": { "type": "string", "enum": ["razorpay", "cod"] },
+        "itemsCount": { "type": "number" },
+        "awbNumber": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9\\-]*$" },
+        "courierName": { "type": "string", "maxLength": 60 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderNumber", "status", "city", "paymentMethod", "itemsCount", "awbNumber", "courierName", "updatedAt"]
+    },
+    "AwbIndex": {
+      "title": "AwbIndex",
+      "description": "PII-free mapping from courier AWB number to BC-XXXXXX order number for guest AWB tracking.",
+      "type": "object",
+      "properties": {
+        "awbNumber": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9\\-]+$" },
+        "orderNumber": { "type": "string", "maxLength": 24, "pattern": "^BC-[0-9]{6}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["awbNumber", "orderNumber", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Public jhumka catalog product editable only by the verified store owner.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "category": { "type": "string", "enum": ["Bridal Kundan", "Antique Gold", "Pearl Drop", "Meenakari", "Oxidized Silver"] },
+        "price": { "type": "number" },
+        "compareAtPrice": { "type": "number" },
+        "stockQty": { "type": "number" },
+        "weightGrams": { "type": "number" },
+        "dropLengthMm": { "type": "number" },
+        "material": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "tag": { "type": "string", "maxLength": 32 },
+        "image": { "type": "string", "minLength": 2, "maxLength": 400 },
+        "galleryImages": { "type": "array" },
+        "shortNote": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 5, "maxLength": 600 },
+        "careNote": { "type": "string", "maxLength": 220 },
+        "finishes": { "type": "array" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "category", "price", "weightGrams", "dropLengthMm",
+        "material", "tag", "image", "shortNote", "description",
+        "careNote", "finishes", "updatedBy", "updatedAt"
+      ]
+    },
+    "Coupon": {
+      "title": "Coupon",
+      "description": "Promo code managed by the store owner; buyers look up exact code only.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 3, "maxLength": 24, "pattern": "^[A-Z0-9\\-]+$" },
+        "type": { "type": "string", "enum": ["percent", "flat"] },
+        "value": { "type": "number" },
+        "minSubtotal": { "type": "number" },
+        "active": { "type": "boolean" },
+        "description": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "type", "value", "minSubtotal", "active", "description", "updatedAt"]
+    },
+    "NewsletterSubscriber": {
+      "title": "NewsletterSubscriber",
+      "description": "Private list subscriber emails; public write-only, admin read/delete.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/storeSettings/{settingId}": { "schema": { "$ref": "#/entities/StoreSettings" }, "description": "Public storefront settings doc." },
+    "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Public jhumka catalog." },
+    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/Review" }, "description": "Public customer reviews." },
+    "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Private order records (buyer or admin only)." },
+    "/publicTracking/{orderNumber}": { "schema": { "$ref": "#/entities/PublicTracking" }, "description": "PII-free public order status mirror." },
+    "/awbIndex/{awbNumber}": { "schema": { "$ref": "#/entities/AwbIndex" }, "description": "PII-free AWB -> Order ID lookup." },
+    "/coupons/{code}": { "schema": { "$ref": "#/entities/Coupon" }, "description": "Exact-code promo lookup, admin managed." },
+    "/newsletterSubscribers/{subId}": { "schema": { "$ref": "#/entities/NewsletterSubscriber" }, "description": "Private list signups (admin read only)." }
+  }
+}

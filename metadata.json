@@ -1,0 +1,6 @@
+{
+  "name": "Bawa & Co. — Maison Aurelle",
+  "description": "Handcrafted luxury jhumkas by Bawa & Co. Explore signature designs, book orders with direct UPI payment links, and share customer feedback.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

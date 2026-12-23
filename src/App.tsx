@@ -1,0 +1,1558 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  GoogleAuthProvider,
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  User,
+} from 'firebase/auth';
+import { setCachedAccessToken } from './lib/workspace';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+import {
+  ArrowRight,
+  Heart,
+  Instagram,
+  Linkedin,
+  Menu,
+  MessageCircle,
+  Search,
+  X,
+} from 'lucide-react';
+import { auth, db, googleProvider } from './lib/firebase';
+import {
+  BOUTIQUE_BG_SRC,
+  BOUTIQUE_LOGO_SRC,
+  CATEGORIES,
+  DEFAULT_STORE_SETTINGS,
+  EDITORIAL_ATELIER_SRC,
+  EDITORIAL_HERO_SRC,
+  INSTAGRAM_URL,
+  LINKEDIN_URL,
+  LOOKBOOK_ENTRIES,
+  PRODUCTS as STARTER_PRODUCTS,
+  buildWhatsAppUrl,
+} from './data/products';
+import {
+  CartItem,
+  PolicyTab,
+  Product,
+  ProductCategory,
+  StoreSettings,
+  formatINR,
+} from './types';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { ResilientImage } from './components/ResilientImage';
+import { ProductDetailModal } from './components/ProductDetailModal';
+import { ProductGridCard } from './components/ProductGridCard';
+import { CartDrawer } from './components/CartDrawer';
+import { OrderBookingSection } from './components/OrderBookingSection';
+import { BestSellersPage } from './components/BestSellersPage';
+import { SalePage } from './components/SalePage';
+import { TrackOrderPage } from './components/TrackOrderPage';
+import { AboutUsPage } from './components/AboutUsPage';
+import { PoliciesPage } from './components/PoliciesPage';
+import { ReviewsSection } from './components/ReviewsSection';
+import { AdminDrawerTab, OrdersAdminDrawer } from './components/OrdersAdminDrawer';
+import { NavDrawer, NavPageRoute } from './components/NavDrawer';
+import { ScrollReveal } from './components/ScrollReveal';
+
+type SortOption = 'featured' | 'price-asc' | 'price-desc' | 'weight-asc' | 'sale-first';
+
+const CART_STORAGE_KEY = 'bawa_cart_v1';
+const WISHLIST_STORAGE_KEY = 'bawa_wishlist_v1';
+const VALID_POLICY_TABS: PolicyTab[] = ['shipping', 'returns', 'care', 'privacy', 'terms'];
+
+function loadStoredJson<T>(key: string, fallback: T): T {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+function resolvePageFromHash(hash: string): NavPageRoute {
+  const clean = hash.replace(/^#/, '').toLowerCase();
+  if (clean.startsWith('policies')) return 'policies';
+  if (clean.startsWith('product/')) return 'home';
+  switch (clean) {
+    case 'bestsellers':
+      return 'bestsellers';
+    case 'sale':
+      return 'sale';
+    case 'track-order':
+      return 'track-order';
+    case 'about':
+      return 'about';
+    case 'order':
+      return 'order';
+    default:
+      return 'home';
+  }
+}
+
+function resolvePolicyTabFromHash(hash: string): PolicyTab {
+  const clean = hash.replace(/^#/, '').toLowerCase();
+  if (clean.startsWith('policies/')) {
+    const tab = clean.slice('policies/'.length) as PolicyTab;
+    if (VALID_POLICY_TABS.includes(tab)) return tab;
+  }
+  return 'shipping';
+}
+
+function resolveProductIdFromHash(hash: string): string | null {
+  const clean = hash.replace(/^#/, '');
+  if (clean.toLowerCase().startsWith('product/')) {
+    return decodeURIComponent(clean.slice('product/'.length)).trim() || null;
+  }
+  return null;
+}
+
+function Storefront() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState('');
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(
+    DEFAULT_STORE_SETTINGS
+  );
+  const [razorpayConfigured, setRazorpayConfigured] = useState(false);
+
+  const [products, setProducts] = useState<Product[]>(STARTER_PRODUCTS);
+  const [hasCloudProducts, setHasCloudProducts] = useState(false);
+
+  const [selectedCategory, setSelectedCategory] = useState<ProductCategory>('All');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<SortOption>('featured');
+  const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [activeFinishes, setActiveFinishes] = useState<Record<string, string>>(() =>
+    Object.fromEntries(STARTER_PRODUCTS.map((p) => [p.id, p.finishes[0].label]))
+  );
+
+  const [cartItems, setCartItems] = useState<CartItem[]>(() =>
+    loadStoredJson<CartItem[]>(CART_STORAGE_KEY, [])
+  );
+  const [wishlistIds, setWishlistIds] = useState<string[]>(() =>
+    loadStoredJson<string[]>(WISHLIST_STORAGE_KEY, [])
+  );
+  const [wishlistOpen, setWishlistOpen] = useState(false);
+  const [bagOpen, setBagOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [ordersOpen, setOrdersOpen] = useState(false);
+  const [ordersTab, setOrdersTab] = useState<AdminDrawerTab>('orders');
+  const [toastMsg, setToastMsg] = useState('');
+
+  const [quickBookProductId, setQuickBookProductId] = useState<string | null>(null);
+  const [quickBookFinish, setQuickBookFinish] = useState<string | null>(null);
+  const [activePage, setActivePage] = useState<NavPageRoute>(() =>
+    typeof window !== 'undefined' ? resolvePageFromHash(window.location.hash) : 'home'
+  );
+  const [policyTab, setPolicyTab] = useState<PolicyTab>(() =>
+    typeof window !== 'undefined' ? resolvePolicyTabFromHash(window.location.hash) : 'shipping'
+  );
+  const [scrollProgress, setScrollProgress] = useState(0);
+
+  // Footer newsletter state
+  const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'saving' | 'ok' | 'err'>('idle');
+  const [newsletterMsg, setNewsletterMsg] = useState('');
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cartItems));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [cartItems]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(WISHLIST_STORAGE_KEY, JSON.stringify(wishlistIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [wishlistIds]);
+
+  useEffect(() => {
+    const syncFromHash = () => {
+      const h = window.location.hash;
+      const productId = resolveProductIdFromHash(h);
+      if (productId) {
+        const match = products.find((p) => p.id === productId);
+        if (match) setSelectedProduct(match);
+      }
+      if (h.toLowerCase().startsWith('#policies')) {
+        setPolicyTab(resolvePolicyTabFromHash(h));
+      }
+      setActivePage(resolvePageFromHash(h));
+    };
+    syncFromHash();
+    window.addEventListener('hashchange', syncFromHash);
+    window.addEventListener('popstate', syncFromHash);
+    return () => {
+      window.removeEventListener('hashchange', syncFromHash);
+      window.removeEventListener('popstate', syncFromHash);
+    };
+  }, [products]);
+
+  useEffect(() => {
+    let rafId = 0;
+    const updateProgress = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        const docHeight =
+          document.documentElement.scrollHeight - window.innerHeight;
+        const pct = docHeight > 0 ? Math.min(1, Math.max(0, window.scrollY / docHeight)) : 0;
+        setScrollProgress(pct);
+      });
+    };
+    updateProgress();
+    window.addEventListener('scroll', updateProgress, { passive: true });
+    window.addEventListener('resize', updateProgress, { passive: true });
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', updateProgress);
+      window.removeEventListener('resize', updateProgress);
+    };
+  }, [activePage]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const checkRazorpay = async () => {
+      try {
+        const res = await fetch('/api/payments/razorpay/config');
+        if (!res.ok) return;
+        const data = (await res.json()) as { configured?: boolean };
+        if (!cancelled) setRazorpayConfigured(Boolean(data.configured));
+      } catch {
+        // Server not reachable during static preview
+      }
+    };
+    void checkRazorpay();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadSettings = async () => {
+      try {
+        const snap = await getDoc(doc(db, 'storeSettings', 'public'));
+        if (!cancelled && snap.exists()) {
+          const data = snap.data() as Partial<StoreSettings>;
+          setStoreSettings({
+            merchantName: data.merchantName || DEFAULT_STORE_SETTINGS.merchantName,
+            heroKicker: data.heroKicker ?? DEFAULT_STORE_SETTINGS.heroKicker,
+            heroTitle: data.heroTitle || DEFAULT_STORE_SETTINGS.heroTitle,
+            heroSubtitle: data.heroSubtitle ?? DEFAULT_STORE_SETTINGS.heroSubtitle,
+            announcementText: data.announcementText ?? '',
+            paymentLinkUrl: data.paymentLinkUrl || '',
+            contactPhone: data.contactPhone || DEFAULT_STORE_SETTINGS.contactPhone,
+          });
+        }
+      } catch (err) {
+        console.error('Could not load store settings:', err);
+      }
+    };
+    void loadSettings();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadProducts = async () => {
+      try {
+        const snap = await getDocs(query(collection(db, 'products'), limit(60)));
+        if (cancelled || snap.empty) return;
+        const cloudProducts: Product[] = snap.docs.map((d) => {
+          const data = d.data() as Omit<Product, 'id'>;
+          return {
+            id: d.id,
+            name: data.name,
+            category: data.category,
+            price: data.price,
+            compareAtPrice:
+              typeof data.compareAtPrice === 'number' && data.compareAtPrice > data.price
+                ? data.compareAtPrice
+                : undefined,
+            stockQty: typeof data.stockQty === 'number' ? data.stockQty : undefined,
+            hsnCode: typeof data.hsnCode === 'string' && data.hsnCode ? data.hsnCode : undefined,
+            gstRate: typeof data.gstRate === 'number' ? data.gstRate : undefined,
+            weightGrams: data.weightGrams,
+            dropLengthMm: data.dropLengthMm,
+            material: data.material,
+            tag: data.tag || undefined,
+            image: data.image,
+            galleryImages: Array.isArray(data.galleryImages)
+              ? data.galleryImages
+              : undefined,
+            shortNote: data.shortNote,
+            description: data.description,
+            careNote: data.careNote,
+            finishes: data.finishes,
+          };
+        });
+        setProducts(cloudProducts);
+        setHasCloudProducts(true);
+        setActiveFinishes((prev) => {
+          const next = { ...prev };
+          cloudProducts.forEach((p) => {
+            if (!next[p.id] && p.finishes[0]) next[p.id] = p.finishes[0].label;
+          });
+          return next;
+        });
+      } catch (err) {
+        console.error('Could not load catalog products:', err);
+      }
+    };
+    void loadProducts();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const showToast = (msg: string) => {
+    setToastMsg(msg);
+    setTimeout(() => setToastMsg((curr) => (curr === msg ? '' : curr)), 2600);
+  };
+
+  const handleSignIn = async () => {
+    setAuthError('');
+    try {
+      const res = await signInWithPopup(auth, googleProvider);
+      const credential = GoogleAuthProvider.credentialFromResult(res);
+      if (credential?.accessToken) {
+        setCachedAccessToken(credential.accessToken);
+      }
+    } catch (err) {
+      setAuthError('Sign-in was cancelled or blocked by the browser.');
+      console.error('Google Sign-In failed:', err);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      showToast('Signed out');
+    } catch (err) {
+      console.error('Sign-out failed:', err);
+    }
+  };
+
+  const toggleWishlist = (productId: string) => {
+    setWishlistIds((prev) => {
+      const exists = prev.includes(productId);
+      showToast(exists ? 'Removed from saved wishlist' : 'Saved to wishlist');
+      return exists ? prev.filter((id) => id !== productId) : [productId, ...prev];
+    });
+  };
+
+  const wishlistedProducts = useMemo(
+    () => products.filter((p) => wishlistIds.includes(p.id)),
+    [products, wishlistIds]
+  );
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = products.filter((p) => {
+      const matchesCat = selectedCategory === 'All' || p.category === selectedCategory;
+      if (!matchesCat) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q) ||
+        p.material.toLowerCase().includes(q) ||
+        p.shortNote.toLowerCase().includes(q)
+      );
+    });
+    const sorted = [...list];
+    switch (sortBy) {
+      case 'price-asc':
+        sorted.sort((a, b) => a.price - b.price);
+        break;
+      case 'price-desc':
+        sorted.sort((a, b) => b.price - a.price);
+        break;
+      case 'weight-asc':
+        sorted.sort((a, b) => a.weightGrams - b.weightGrams);
+        break;
+      case 'sale-first':
+        sorted.sort((a, b) => {
+          const sa = a.compareAtPrice && a.compareAtPrice > a.price ? 1 : 0;
+          const sb = b.compareAtPrice && b.compareAtPrice > b.price ? 1 : 0;
+          return sb - sa;
+        });
+        break;
+      default:
+        break;
+    }
+    return sorted;
+  }, [selectedCategory, products, searchQuery, sortBy]);
+
+  const featuredSaleHighlight = useMemo(() => {
+    return (
+      products.find((p) => Boolean(p.compareAtPrice && p.compareAtPrice > p.price)) ||
+      products.find((p) => (p.tag || '').toLowerCase().includes('sale')) ||
+      products.find((p) => (p.tag || '').toLowerCase().includes('limited')) ||
+      products[3] ||
+      products[0]
+    );
+  }, [products]);
+
+  const bagCount = useMemo(
+    () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
+    [cartItems]
+  );
+
+  const handleNewsletterSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newsletterEmail.trim().toLowerCase();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(clean) || clean.length > 120) {
+      setNewsletterStatus('err');
+      setNewsletterMsg('Enter a valid email address.');
+      return;
+    }
+    const subId = `sub_${clean.replace(/[^a-z0-9]/g, '_').slice(0, 100)}`;
+    setNewsletterStatus('saving');
+    setNewsletterMsg('');
+    try {
+      await setDoc(doc(db, 'newsletterSubscribers', subId), {
+        email: clean,
+        createdAt: serverTimestamp(),
+      });
+      setNewsletterStatus('ok');
+      setNewsletterEmail('');
+      setNewsletterMsg('Welcome to Bawa & Co. private previews.');
+    } catch {
+      setNewsletterStatus('err');
+      setNewsletterMsg('Could not subscribe right now. Please try again.');
+    }
+  };
+
+  const handleAddToBag = (product: Product, finish: string, quantity: number) => {
+    setCartItems((prev) => {
+      const idx = prev.findIndex(
+        (i) => i.productId === product.id && i.finish === finish
+      );
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = {
+          ...next[idx],
+          quantity: Math.min(10, next[idx].quantity + quantity),
+        };
+        return next;
+      }
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          productName: product.name,
+          finish,
+          unitPrice: product.price,
+          quantity,
+          image: product.image,
+        },
+      ];
+    });
+    showToast(`Added ${product.name} to bag`);
+  };
+
+  const navigateToPage = (page: NavPageRoute) => {
+    setActivePage(page);
+    const nextHash = page === 'home' ? '#home' : page === 'policies' ? `#policies/${policyTab}` : `#${page}`;
+    if (window.location.hash !== nextHash) {
+      window.history.pushState(null, '', nextHash);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openPolicyTab = (tab: PolicyTab) => {
+    setPolicyTab(tab);
+    setActivePage('policies');
+    const nextHash = `#policies/${tab}`;
+    if (window.location.hash !== nextHash) {
+      window.history.pushState(null, '', nextHash);
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openOrderPage = () => navigateToPage('order');
+
+  const handleSelectFinish = (productId: string, finishLabel: string) => {
+    setActiveFinishes((prev) => ({
+      ...prev,
+      [productId]: finishLabel,
+    }));
+  };
+
+  const handleBookNow = (product: Product, finish: string, quantity: number) => {
+    handleAddToBag(product, finish, quantity);
+    setQuickBookProductId(product.id);
+    setQuickBookFinish(finish);
+    setSelectedProduct(null);
+    openOrderPage();
+  };
+
+  const handleUpdateQty = (productId: string, finish: string, delta: number) => {
+    setCartItems((prev) =>
+      prev
+        .map((item) =>
+          item.productId === productId && item.finish === finish
+            ? { ...item, quantity: item.quantity + delta }
+            : item
+        )
+        .filter((item) => item.quantity > 0)
+    );
+  };
+
+  const handleRemoveItem = (productId: string, finish: string) => {
+    setCartItems((prev) =>
+      prev.filter(
+        (item) => !(item.productId === productId && item.finish === finish)
+      )
+    );
+  };
+
+  const navigateToSection = (id: string) => {
+    if (id === 'book-order' || id === 'order') {
+      navigateToPage('order');
+      return;
+    }
+    if (
+      id === 'bestsellers' ||
+      id === 'sale' ||
+      id === 'track-order' ||
+      id === 'about'
+    ) {
+      navigateToPage(id);
+      return;
+    }
+    if (activePage !== 'home') {
+      setActivePage('home');
+      window.history.pushState(null, '', id === 'top' ? '#home' : `#${id}`);
+      window.setTimeout(() => {
+        if (id === 'top') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          const el = document.getElementById(id);
+          if (el) el.scrollIntoView({ behavior: 'smooth' });
+        }
+      }, 60);
+      return;
+    }
+    if (id === 'top') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    const el = document.getElementById(id);
+    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const openOrdersPanel = (tab: AdminDrawerTab) => {
+    setOrdersTab(tab);
+    setOrdersOpen(true);
+  };
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#F8F6F1] text-[#141311]">
+      {storeSettings.announcementText && (
+        <div className="bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.04em] text-center px-4 py-2">
+          {storeSettings.announcementText}
+        </div>
+      )}
+
+      {/* Three-Zone Editorial Top Bar */}
+      <header className="sticky top-0 z-40 h-16 bg-[#F8F6F1]/95 backdrop-blur-sm border-b border-[#DDD8CF]">
+        <div className="max-w-7xl mx-auto h-full px-5 sm:px-8 lg:px-12 flex items-center justify-between gap-8">
+          <button
+            type="button"
+            onClick={() => navigateToPage('home')}
+            className="font-serif text-[23px] tracking-[0.05em] text-[#141311] whitespace-nowrap shrink-0"
+          >
+            Bawa &amp; Co.
+          </button>
+
+          <nav
+            aria-label="Primary navigation"
+            className="hidden md:flex items-center gap-7 lg:gap-8 text-[13px] tracking-[0.04em] text-[#5A554E]"
+          >
+            {(
+              [
+                { id: 'home', label: 'Home' },
+                { id: 'bestsellers', label: 'Best Sellers' },
+                { id: 'sale', label: 'Sale' },
+                { id: 'track-order', label: 'Track Order' },
+                { id: 'about', label: 'About Us' },
+              ] as { id: NavPageRoute; label: string }[]
+            ).map((item) => {
+              const isActive = activePage === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => navigateToPage(item.id)}
+                  className={`py-1 border-b transition-colors whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'text-[#141311] font-medium border-[#8A6D3B]'
+                      : 'border-transparent hover:text-[#141311] hover:border-[#DDD8CF]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              aria-label={`Saved wishlist (${wishlistIds.length})`}
+              onClick={() => setWishlistOpen(true)}
+              className="relative w-10 h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
+            >
+              <Heart
+                className={`w-4 h-4 ${wishlistIds.length > 0 ? 'fill-[#8A6D3B] text-[#8A6D3B]' : ''}`}
+              />
+              {wishlistIds.length > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-[#141311] text-[#F8F6F1] text-[10px] leading-4 text-center tabular-nums">
+                  {wishlistIds.length}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setBagOpen(true)}
+              className="px-4 py-2 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.05em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap shrink-0 tabular-nums"
+            >
+              Bag ({bagCount})
+            </button>
+            <button
+              type="button"
+              aria-label="Open store navigation menu"
+              onClick={() => setMenuOpen(true)}
+              className="w-10 h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+        {/* Restrained 1px scroll reading rule */}
+        <div aria-hidden="true" className="h-px w-full overflow-hidden">
+          <div
+            className="h-full bg-[#8A6D3B] origin-left transition-transform duration-150 ease-out"
+            style={{ transform: `scaleX(${scrollProgress})` }}
+          />
+        </div>
+      </header>
+
+      <main id="top" className="flex-1">
+        {activePage === 'order' ? (
+          <OrderBookingSection
+            user={user}
+            products={products}
+            cartItems={cartItems}
+            storeSettings={storeSettings}
+            razorpayConfigured={razorpayConfigured}
+            quickBookProductId={quickBookProductId}
+            quickBookFinish={quickBookFinish}
+            onSignIn={() => void handleSignIn()}
+            onClearBag={() => setCartItems([])}
+            onOpenMyOrders={() => navigateToPage('track-order')}
+            onBackToShop={() => navigateToPage('home')}
+          />
+        ) : activePage === 'bestsellers' ? (
+          <BestSellersPage
+            products={products}
+            activeFinishes={activeFinishes}
+            wishlistIds={wishlistIds}
+            onToggleWishlist={toggleWishlist}
+            onSelectFinish={handleSelectFinish}
+            onOpenDetail={setSelectedProduct}
+            onAddToBag={handleAddToBag}
+            onBookNow={handleBookNow}
+            onNavigateHome={() => navigateToSection('collection')}
+            onNavigateSale={() => navigateToPage('sale')}
+          />
+        ) : activePage === 'sale' ? (
+          <SalePage
+            products={products}
+            activeFinishes={activeFinishes}
+            wishlistIds={wishlistIds}
+            onToggleWishlist={toggleWishlist}
+            onSelectFinish={handleSelectFinish}
+            onOpenDetail={setSelectedProduct}
+            onAddToBag={handleAddToBag}
+            onBookNow={handleBookNow}
+            onNavigateBestSellers={() => navigateToPage('bestsellers')}
+            onNavigateOrder={() => navigateToPage('order')}
+          />
+        ) : activePage === 'track-order' ? (
+          <TrackOrderPage
+            user={user}
+            onSignIn={() => void handleSignIn()}
+            onNavigateOrder={() => navigateToPage('order')}
+          />
+        ) : activePage === 'about' ? (
+          <AboutUsPage
+            storeSettings={storeSettings}
+            onNavigateBestSellers={() => navigateToPage('bestsellers')}
+            onNavigateOrder={() => navigateToPage('order')}
+          />
+        ) : activePage === 'policies' ? (
+          <PoliciesPage
+            activeTab={policyTab}
+            storeSettings={storeSettings}
+            onSelectTab={openPolicyTab}
+            onBackHome={() => navigateToPage('home')}
+          />
+        ) : (
+          <>
+            {/* 1. Asymmetric High-Jewellery Editorial Hero */}
+            <section className="grid grid-cols-1 lg:grid-cols-12 border-b border-[#DDD8CF] bg-[#F8F6F1]">
+              <div className="lg:col-span-6 flex items-center px-6 sm:px-10 lg:px-16 xl:px-24 py-16 sm:py-20 lg:py-24 order-2 lg:order-1">
+                <div className="max-w-lg hero-enter-left">
+                  {storeSettings.heroKicker && (
+                    <p className="text-xs tracking-[0.14em] text-[#8A6D3B] mb-5">
+                      {storeSettings.heroKicker}
+                    </p>
+                  )}
+                  <h1
+                    className="font-serif font-normal text-[#141311] leading-[1.06] tracking-[-0.015em] mb-6"
+                    style={{ fontSize: 'clamp(2.5rem, 4.4vw, 4.25rem)' }}
+                  >
+                    {storeSettings.heroTitle}
+                  </h1>
+                  <p className="text-[15px] text-[#5A554E] leading-[1.7] mb-9">
+                    {storeSettings.heroSubtitle}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-6">
+                    <a
+                      href="#collection"
+                      className="px-7 py-3.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap"
+                    >
+                      Explore Collection
+                    </a>
+                    <button
+                      type="button"
+                      onClick={openOrderPage}
+                      className="inline-flex items-center gap-2 text-xs tracking-[0.06em] font-medium text-[#141311] border-b border-[#141311] pb-1 hover:text-[#8A6D3B] hover:border-[#8A6D3B] transition-colors whitespace-nowrap"
+                    >
+                      Book an Order
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                  {authError && (
+                    <p className="text-xs text-[#8C2D2D] mt-5">{authError}</p>
+                  )}
+                </div>
+              </div>
+
+              <div className="lg:col-span-6 aspect-[4/3] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[640px] bg-[#EFEDE7] overflow-hidden order-1 lg:order-2 hero-enter-right">
+                <ResilientImage
+                  src={EDITORIAL_HERO_SRC}
+                  alt="Handcrafted antique gold polki kundan jhumka earrings on pale travertine marble"
+                  fallbackLabel="Bawa & Co. Maison Aurelle"
+                  className="w-full h-full object-cover object-center"
+                />
+              </div>
+            </section>
+
+            {/* 2. Restrained House Index Strip */}
+            <section
+              aria-label="House assurances"
+              className="border-b border-[#DDD8CF] bg-[#FFFFFF]"
+            >
+              <div className="max-w-7xl mx-auto px-6 sm:px-8 lg:px-12 py-6 grid grid-cols-2 lg:grid-cols-4 gap-y-5 gap-x-8">
+                {[
+                  { title: 'Small-Batch Craft', note: 'Hand-wired pearls & domes' },
+                  { title: 'Insured Delivery', note: 'Free at ₹1,000+ · ₹100 under' },
+                  { title: 'Verified Checkout', note: 'Razorpay & Cash on Delivery' },
+                  { title: 'Gift Packaging', note: 'Optional keepsake box (+₹100)' },
+                ].map((item, idx) => (
+                  <ScrollReveal key={item.title} direction="up" delayMs={idx * 60}>
+                    <div className="border-l-0">
+                      <p className="font-serif text-lg text-[#141311] leading-snug">
+                        {item.title}
+                      </p>
+                      <p className="text-xs text-[#5A554E] mt-0.5">{item.note}</p>
+                    </div>
+                  </ScrollReveal>
+                ))}
+              </div>
+            </section>
+
+            {/* 3. Asymmetric Editorial Diptych Spotlight */}
+            <section className="max-w-7xl mx-auto px-6 sm:px-8 lg:px-12 py-20 lg:py-28">
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+                <ScrollReveal direction="left" className="lg:col-span-7">
+                  <button
+                    type="button"
+                    onClick={() => navigateToPage('bestsellers')}
+                    className="group block w-full text-left"
+                  >
+                    <div className="aspect-[16/10] bg-[#141311] overflow-hidden mb-5">
+                      <ResilientImage
+                        src={EDITORIAL_ATELIER_SRC}
+                        alt="Bawa & Co. atelier workbench with gold jhumka domes, loose seed pearls, and uncut polki stones"
+                        fallbackLabel="Best Sellers"
+                        className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                      />
+                    </div>
+                    <p className="text-xs tracking-[0.12em] text-[#8A6D3B] mb-1.5">
+                      Curated Chapter One
+                    </p>
+                    <div className="flex items-end justify-between gap-4">
+                      <div>
+                        <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-tight">
+                          Signature Best Sellers
+                        </h2>
+                        <p className="text-sm text-[#5A554E] mt-2 max-w-md leading-relaxed">
+                          Sculpted silhouettes requested season after season for weddings and heirloom gifting.
+                        </p>
+                      </div>
+                      <span className="inline-flex items-center gap-1.5 text-xs tracking-[0.06em] font-medium text-[#141311] border-b border-[#141311] pb-1 group-hover:text-[#8A6D3B] group-hover:border-[#8A6D3B] transition-colors whitespace-nowrap shrink-0">
+                        View All
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </span>
+                    </div>
+                  </button>
+                </ScrollReveal>
+
+                {featuredSaleHighlight && (
+                  <ScrollReveal
+                    direction="right"
+                    delayMs={100}
+                    className="lg:col-span-5 lg:pt-12"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => navigateToPage('sale')}
+                      className="group block w-full text-left"
+                    >
+                      <div className="aspect-[4/5] bg-[#EFEDE7] overflow-hidden mb-5">
+                        <ResilientImage
+                          src={featuredSaleHighlight.image}
+                          alt={featuredSaleHighlight.name}
+                          fallbackLabel="Seasonal Value Edit"
+                          className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                        />
+                      </div>
+                      <p className="text-xs tracking-[0.12em] text-[#8A6D3B] mb-1.5">
+                        Curated Chapter Two
+                      </p>
+                      <div className="flex items-end justify-between gap-4">
+                        <div>
+                          <h2 className="font-serif text-3xl text-[#141311] leading-tight">
+                            The Sale &amp; Value Edit
+                          </h2>
+                          <p className="text-sm text-[#5A554E] mt-2 leading-relaxed">
+                            Limited-run finishes and direct atelier value pairs.
+                          </p>
+                        </div>
+                        <ArrowRight
+                          className="w-4 h-4 text-[#141311] group-hover:text-[#8A6D3B] group-hover:translate-x-1 transition-all shrink-0 mb-1"
+                          aria-hidden="true"
+                        />
+                      </div>
+                    </button>
+                  </ScrollReveal>
+                )}
+              </div>
+            </section>
+
+            {/* 4. Full Collection Catalogue Plates */}
+            <section
+              id="collection"
+              className="scroll-mt-16 py-20 lg:py-24 px-6 sm:px-8 lg:px-12 border-t border-[#DDD8CF] bg-[#FFFFFF]"
+            >
+              <div className="max-w-7xl mx-auto">
+                <div className="flex flex-col gap-6 pb-8 mb-12 border-b border-[#DDD8CF]">
+                  <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
+                    <ScrollReveal direction="left">
+                      <div>
+                        <p className="text-xs tracking-[0.12em] text-[#8A6D3B] mb-2">
+                          The Collection
+                        </p>
+                        <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl text-[#141311] leading-tight">
+                          Handcrafted Jhumkas
+                        </h2>
+                      </div>
+                    </ScrollReveal>
+
+                    <ScrollReveal direction="right" delayMs={80}>
+                      <div
+                        role="tablist"
+                        aria-label="Filter jhumkas by style"
+                        className="flex flex-wrap gap-x-6 gap-y-2"
+                      >
+                        {CATEGORIES.map((category) => {
+                          const active = selectedCategory === category;
+                          return (
+                            <button
+                              key={category}
+                              type="button"
+                              role="tab"
+                              aria-selected={active}
+                              onClick={() => setSelectedCategory(category)}
+                              className={`pb-1.5 text-xs tracking-[0.05em] border-b transition-colors whitespace-nowrap shrink-0 ${
+                                active
+                                  ? 'text-[#141311] font-medium border-[#8A6D3B]'
+                                  : 'text-[#5A554E] border-transparent hover:text-[#141311]'
+                              }`}
+                            >
+                              {category}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </ScrollReveal>
+                  </div>
+
+                  {/* Minimal Hairline Search & Sort */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
+                    <div className="relative max-w-xs w-full">
+                      <Search
+                        className="w-3.5 h-3.5 text-[#767067] absolute left-0 top-1/2 -translate-y-1/2"
+                        aria-hidden="true"
+                      />
+                      <input
+                        type="search"
+                        value={searchQuery}
+                        onChange={(e) => setSearchQuery(e.target.value)}
+                        placeholder="Search by stone, metal, or style…"
+                        aria-label="Search jhumkas"
+                        className="w-full pl-6 pr-2 py-1.5 bg-transparent border-b border-[#DDD8CF] text-xs text-[#141311] placeholder:text-[#767067] focus:border-[#141311] focus:outline-none"
+                      />
+                    </div>
+                    <div className="flex items-center gap-3 text-xs text-[#5A554E]">
+                      <span className="tabular-nums whitespace-nowrap">
+                        {filteredProducts.length}{' '}
+                        {filteredProducts.length === 1 ? 'design' : 'designs'}
+                      </span>
+                      <select
+                        aria-label="Sort collection"
+                        value={sortBy}
+                        onChange={(e) => setSortBy(e.target.value as SortOption)}
+                        className="py-1.5 pl-2 pr-6 bg-transparent border-b border-[#DDD8CF] text-xs text-[#141311] focus:border-[#141311] focus:outline-none"
+                      >
+                        <option value="featured">Sort: Featured</option>
+                        <option value="price-asc">Price: Low to High</option>
+                        <option value="price-desc">Price: High to Low</option>
+                        <option value="weight-asc">Weight: Light to Heavy</option>
+                        <option value="sale-first">On Sale First</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {filteredProducts.length === 0 ? (
+                  <div className="py-16 text-center space-y-3">
+                    <p className="font-serif text-2xl text-[#141311]">
+                      No designs match “{searchQuery}”
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSearchQuery('');
+                        setSelectedCategory('All');
+                      }}
+                      className="text-xs tracking-[0.06em] underline underline-offset-4 text-[#141311] hover:text-[#8A6D3B]"
+                    >
+                      Clear search &amp; filters
+                    </button>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-14">
+                    {filteredProducts.map((product, idx) => {
+                      const chosenFinish =
+                        activeFinishes[product.id] ||
+                        product.finishes[0]?.label ||
+                        'Classic Gold';
+                      const col = idx % 3;
+                      const direction = col === 0 ? 'left' : col === 2 ? 'right' : 'up';
+
+                      return (
+                        <ScrollReveal
+                          key={product.id}
+                          direction={direction}
+                          delayMs={col * 75}
+                          className="h-full"
+                        >
+                          <ProductGridCard
+                            product={product}
+                            chosenFinish={chosenFinish}
+                            wishlisted={wishlistIds.includes(product.id)}
+                            onToggleWishlist={toggleWishlist}
+                            onSelectFinish={handleSelectFinish}
+                            onOpenDetail={setSelectedProduct}
+                            onAddToBag={handleAddToBag}
+                            onBookNow={handleBookNow}
+                          />
+                        </ScrollReveal>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* 4b. Editorial Worn Lookbook Band */}
+            <section className="py-20 lg:py-24 px-6 sm:px-8 lg:px-12 border-t border-[#DDD8CF] bg-[#F8F6F1]">
+              <div className="max-w-7xl mx-auto">
+                <ScrollReveal direction="left" className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-12">
+                  <div>
+                    <p className="text-xs tracking-[0.12em] text-[#8A6D3B] mb-2">
+                      On-Ear Scale Lookbook
+                    </p>
+                    <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-tight">
+                      Worn in Natural Light
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#5A554E] max-w-xs leading-relaxed">
+                    Select any portrait to inspect weight, drop length, finish options, and keepsake packaging.
+                  </p>
+                </ScrollReveal>
+
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-7">
+                  {LOOKBOOK_ENTRIES.map((look, idx) => {
+                    const linkedProduct = products.find((p) => p.id === look.productId);
+                    return (
+                      <ScrollReveal
+                        key={look.id}
+                        direction="up"
+                        delayMs={idx * 70}
+                        className={idx % 2 === 1 ? 'lg:mt-8' : ''}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (linkedProduct) setSelectedProduct(linkedProduct);
+                          }}
+                          className="group block w-full text-left"
+                        >
+                          <div className="aspect-[3/4] bg-[#EFEDE7] overflow-hidden mb-3">
+                            <ResilientImage
+                              src={look.image}
+                              alt={look.subtitle}
+                              fallbackLabel={look.title}
+                              className="w-full h-full object-cover object-top transition-transform duration-700 ease-out group-hover:scale-[1.03]"
+                            />
+                          </div>
+                          <p className="font-serif text-lg text-[#141311] leading-snug group-hover:text-[#8A6D3B] transition-colors">
+                            {look.title}
+                          </p>
+                          <p className="text-[11px] text-[#5A554E] mt-0.5">
+                            {look.subtitle}
+                          </p>
+                        </button>
+                      </ScrollReveal>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+
+            {/* 5. Noir Obsidian Maison Atelier Band */}
+            <section
+              id="heritage"
+              className="scroll-mt-16 py-20 lg:py-28 px-6 sm:px-8 lg:px-12 bg-[#141311] text-[#F8F6F1]"
+            >
+              <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+                <ScrollReveal direction="left" className="lg:col-span-6">
+                  <div className="aspect-[4/3] overflow-hidden border border-white/10">
+                    <ResilientImage
+                      src={BOUTIQUE_BG_SRC}
+                      alt="Bawa & Co. Maison Aurelle salon interior"
+                      fallbackLabel="Maison Aurelle Salon"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                </ScrollReveal>
+
+                <ScrollReveal
+                  direction="right"
+                  delayMs={100}
+                  className="lg:col-span-6 space-y-6 lg:pl-6"
+                >
+                  <div className="flex items-center gap-4">
+                    <div className="w-14 h-14 rounded-full overflow-hidden border border-[#8A6D3B]/60 bg-[#F8F6F1] shrink-0">
+                      <ResilientImage
+                        src={BOUTIQUE_LOGO_SRC}
+                        alt="Bawa & Co. emblem"
+                        fallbackLabel="B&C"
+                        className="w-full h-full object-cover scale-[1.06]"
+                      />
+                    </div>
+                    <div>
+                      <p className="font-serif text-xl tracking-[0.04em] text-[#F8F6F1] leading-none">
+                        Bawa &amp; Co.
+                      </p>
+                      <p className="text-[11px] tracking-[0.12em] text-[#C8B99E] mt-1.5">
+                        Maison Aurelle Atelier
+                      </p>
+                    </div>
+                  </div>
+
+                  <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl leading-[1.12] tracking-[-0.01em]">
+                    Balanced by hand, prepared for keepsakes.
+                  </h2>
+                  <p className="text-sm sm:text-[15px] text-[#D7D2C8] leading-[1.75] max-w-lg">
+                    Every pair from Bawa &amp; Co. is inspected individually for dome proportion, clasp ease, and luminous bead alignment before leaving our studio in protective cushioned packaging.
+                  </p>
+
+                  <div className="pt-2 flex flex-wrap items-center gap-6 text-xs tracking-[0.05em]">
+                    <button
+                      type="button"
+                      onClick={() => navigateToPage('about')}
+                      className="inline-flex items-center gap-2 text-[#F8F6F1] border-b border-[#8A6D3B] pb-1 hover:text-[#C8B99E] transition-colors"
+                    >
+                      Read Our Story
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <a
+                      href={`tel:${storeSettings.contactPhone.replace(/\s+/g, '')}`}
+                      className="text-[#D7D2C8] hover:text-white transition-colors tabular-nums"
+                    >
+                      {storeSettings.contactPhone}
+                    </a>
+                    <a
+                      href={INSTAGRAM_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[#D7D2C8] hover:text-white transition-colors"
+                    >
+                      <Instagram className="w-3.5 h-3.5" aria-hidden="true" />
+                      @bawaandco
+                    </a>
+                    <a
+                      href={LINKEDIN_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-[#D7D2C8] hover:text-white transition-colors"
+                    >
+                      <Linkedin className="w-3.5 h-3.5" aria-hidden="true" />
+                      LinkedIn
+                    </a>
+                  </div>
+                </ScrollReveal>
+              </div>
+            </section>
+
+            {/* 6. Open-Canvas Customer Reviews */}
+            <ReviewsSection
+              user={user}
+              products={products}
+              onSignIn={() => void handleSignIn()}
+            />
+          </>
+        )}
+      </main>
+
+      {/* Structured Luxury Maison Footer */}
+      <footer className="bg-[#141311] text-[#C8C3B8] border-t border-white/10 px-6 sm:px-8 lg:px-12 py-14">
+        <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-10 pb-12 border-b border-white/10">
+          <div className="space-y-4 lg:col-span-2">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-full overflow-hidden border border-[#8A6D3B]/60 bg-[#F8F6F1] shrink-0">
+                <img
+                  src={BOUTIQUE_LOGO_SRC}
+                  alt="Bawa & Co."
+                  className="w-full h-full object-cover scale-[1.06]"
+                />
+              </div>
+              <div>
+                <p className="font-serif text-xl tracking-[0.04em] text-[#F8F6F1] leading-none">
+                  Bawa &amp; Co.
+                </p>
+                <p className="text-[11px] tracking-[0.1em] text-[#A89E8E] mt-1">
+                  Maison Aurelle
+                </p>
+              </div>
+            </div>
+            <p className="text-xs leading-relaxed text-[#A89E8E] max-w-xs">
+              Handcrafted Indian jhumkas in polki kundan, temple gold, meenakari, and pearl drops.
+            </p>
+            <form onSubmit={(e) => void handleNewsletterSubmit(e)} className="pt-2 max-w-xs space-y-2">
+              <label htmlFor="footer-newsletter" className="block text-[11px] tracking-[0.1em] text-[#F8F6F1]">
+                Private Previews &amp; Restocks
+              </label>
+              <div className="flex border-b border-white/30 focus-within:border-[#C8B99E]">
+                <input
+                  id="footer-newsletter"
+                  type="email"
+                  required
+                  value={newsletterEmail}
+                  onChange={(e) => setNewsletterEmail(e.target.value)}
+                  placeholder="Your email address"
+                  className="flex-1 py-2 bg-transparent text-xs text-[#F8F6F1] placeholder:text-[#8E897E] focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={newsletterStatus === 'saving'}
+                  className="pl-3 text-xs tracking-[0.08em] text-[#C8B99E] hover:text-white transition-colors disabled:opacity-60"
+                >
+                  {newsletterStatus === 'saving' ? '…' : 'Join'}
+                </button>
+              </div>
+              {newsletterMsg && (
+                <p
+                  className={`text-[11px] ${
+                    newsletterStatus === 'ok' ? 'text-[#C8B99E]' : 'text-[#E3A0A0]'
+                  }`}
+                >
+                  {newsletterMsg}
+                </p>
+              )}
+            </form>
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-[11px] tracking-[0.12em] text-[#F8F6F1] font-medium">
+              Collections
+            </p>
+            <div className="flex flex-col items-start gap-2 text-xs">
+              <button
+                type="button"
+                onClick={() => navigateToPage('home')}
+                className="hover:text-white transition-colors"
+              >
+                Home
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPage('bestsellers')}
+                className="hover:text-white transition-colors"
+              >
+                Best Sellers
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPage('sale')}
+                className="hover:text-white transition-colors"
+              >
+                Sale Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPage('about')}
+                className="hover:text-white transition-colors"
+              >
+                About Us
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-[11px] tracking-[0.12em] text-[#F8F6F1] font-medium">
+              Client Care
+            </p>
+            <div className="flex flex-col items-start gap-2 text-xs">
+              <button
+                type="button"
+                onClick={openOrderPage}
+                className="hover:text-white transition-colors"
+              >
+                Book an Order
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToPage('track-order')}
+                className="hover:text-white transition-colors"
+              >
+                Track Order (ID / AWB)
+              </button>
+              <button
+                type="button"
+                onClick={() => openPolicyTab('shipping')}
+                className="hover:text-white transition-colors"
+              >
+                Shipping &amp; Delivery
+              </button>
+              <button
+                type="button"
+                onClick={() => openPolicyTab('returns')}
+                className="hover:text-white transition-colors"
+              >
+                Returns &amp; Exchanges
+              </button>
+              <button
+                type="button"
+                onClick={() => openPolicyTab('care')}
+                className="hover:text-white transition-colors"
+              >
+                Care &amp; Warranty
+              </button>
+              <button
+                type="button"
+                onClick={() => openPolicyTab('privacy')}
+                className="hover:text-white transition-colors"
+              >
+                Privacy Policy
+              </button>
+              <button
+                type="button"
+                onClick={() => openPolicyTab('terms')}
+                className="hover:text-white transition-colors"
+              >
+                Terms &amp; Conditions
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-3">
+            <p className="text-[11px] tracking-[0.12em] text-[#F8F6F1] font-medium">
+              Connect
+            </p>
+            <div className="flex flex-col items-start gap-2 text-xs">
+              <a
+                href={`tel:${storeSettings.contactPhone.replace(/\s+/g, '')}`}
+                className="hover:text-white transition-colors tabular-nums"
+              >
+                {storeSettings.contactPhone}
+              </a>
+              <a
+                href={buildWhatsAppUrl(
+                  storeSettings.contactPhone,
+                  'Hello Bawa & Co., I would like assistance with an order.'
+                )}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
+              >
+                <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                WhatsApp Concierge
+              </a>
+              <a
+                href={INSTAGRAM_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
+              >
+                <Instagram className="w-3.5 h-3.5" aria-hidden="true" />
+                Instagram · @bawaandco
+              </a>
+              <a
+                href={LINKEDIN_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
+              >
+                <Linkedin className="w-3.5 h-3.5" aria-hidden="true" />
+                LinkedIn · Bawa &amp; Co.
+              </a>
+            </div>
+          </div>
+        </div>
+
+        <div className="max-w-7xl mx-auto pt-6 flex flex-col sm:flex-row items-center justify-between gap-3 text-[11px] text-[#8E897E]">
+          <span>© 2026 Bawa &amp; Co. All rights reserved.</span>
+          <span>Free insured delivery over ₹1,000 · Server-verified Razorpay checkout</span>
+        </div>
+      </footer>
+
+      {/* Subtle Floating WhatsApp Concierge */}
+      <a
+        href={buildWhatsAppUrl(
+          storeSettings.contactPhone,
+          'Hello Bawa & Co., I have a question about your jhumka collection.'
+        )}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Message Bawa & Co. on WhatsApp"
+        className="fixed bottom-5 right-5 z-40 w-12 h-12 bg-[#141311] text-[#F8F6F1] border border-[#8A6D3B]/60 flex items-center justify-center hover:bg-[#262420] transition-colors"
+      >
+        <MessageCircle className="w-5 h-5" aria-hidden="true" />
+      </a>
+
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.04em] font-medium border border-[#8A6D3B]/40"
+        >
+          {toastMsg}
+        </div>
+      )}
+
+      <ProductDetailModal
+        product={selectedProduct}
+        contactPhone={storeSettings.contactPhone}
+        wishlisted={selectedProduct ? wishlistIds.includes(selectedProduct.id) : false}
+        onToggleWishlist={toggleWishlist}
+        onClose={() => {
+          setSelectedProduct(null);
+          if (window.location.hash.toLowerCase().startsWith('#product/')) {
+            window.history.replaceState(null, '', '#home');
+          }
+        }}
+        onAddToBag={handleAddToBag}
+        onBookNow={handleBookNow}
+      />
+
+      {/* Saved Wishlist Slide-Over Drawer */}
+      {wishlistOpen && (
+        <div
+          className="fixed inset-0 z-50 flex justify-end bg-[#141311]/50 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Saved Wishlist"
+          onClick={() => setWishlistOpen(false)}
+        >
+          <div
+            className="w-full max-w-md h-full bg-[#F8F6F1] border-l border-[#DDD8CF] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between px-6 py-5 border-b border-[#DDD8CF]">
+              <h2 className="font-serif text-2xl text-[#141311]">
+                Saved Wishlist ({wishlistedProducts.length})
+              </h2>
+              <button
+                type="button"
+                aria-label="Close wishlist"
+                onClick={() => setWishlistOpen(false)}
+                className="w-9 h-9 flex items-center justify-center text-[#141311] hover:bg-[#EFEDE7]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 overflow-y-auto px-6 py-5">
+              {wishlistedProducts.length === 0 ? (
+                <div className="py-16 text-center space-y-2">
+                  <Heart className="w-6 h-6 mx-auto text-[#C8B99E]" />
+                  <p className="font-serif text-xl text-[#141311]">No saved pieces yet</p>
+                  <p className="text-xs text-[#5A554E]">
+                    Tap the heart icon on any jhumka to save it here for later.
+                  </p>
+                </div>
+              ) : (
+                <div className="divide-y divide-[#DDD8CF]">
+                  {wishlistedProducts.map((p) => {
+                    const finish = activeFinishes[p.id] || p.finishes[0]?.label || 'Classic Gold';
+                    return (
+                      <div key={p.id} className="py-4 first:pt-0 flex gap-3.5 items-center">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setWishlistOpen(false);
+                            setSelectedProduct(p);
+                          }}
+                          className="w-16 h-20 bg-[#EFEDE7] overflow-hidden shrink-0 border border-[#DDD8CF]"
+                        >
+                          <ResilientImage
+                            src={p.image}
+                            alt={p.name}
+                            fallbackLabel={p.name}
+                            className="w-full h-full object-cover"
+                          />
+                        </button>
+                        <div className="flex-1 min-w-0">
+                          <p className="font-serif text-base text-[#141311] truncate">
+                            {p.name}
+                          </p>
+                          <p className="text-xs text-[#5A554E] tabular-nums">
+                            {formatINR(p.price)}
+                          </p>
+                          <div className="flex items-center gap-3 mt-2">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                handleAddToBag(p, finish, 1);
+                                setWishlistOpen(false);
+                                setBagOpen(true);
+                              }}
+                              className="text-xs font-medium text-[#141311] underline underline-offset-4 hover:text-[#8A6D3B]"
+                            >
+                              Move to Bag
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleWishlist(p.id)}
+                              className="text-xs text-[#767067] hover:text-[#8C2D2D]"
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      <CartDrawer
+        open={bagOpen}
+        items={cartItems}
+        onClose={() => setBagOpen(false)}
+        onUpdateQty={handleUpdateQty}
+        onRemoveItem={handleRemoveItem}
+        onProceedToBooking={openOrderPage}
+      />
+
+      <NavDrawer
+        open={menuOpen}
+        activePage={activePage}
+        user={user}
+        bagCount={bagCount}
+        wishlistCount={wishlistIds.length}
+        contactPhone={storeSettings.contactPhone}
+        onClose={() => setMenuOpen(false)}
+        onNavigatePage={navigateToPage}
+        onNavigateSection={navigateToSection}
+        onOpenBag={() => setBagOpen(true)}
+        onOpenWishlist={() => setWishlistOpen(true)}
+        onOpenOrdersTab={openOrdersPanel}
+        onSignIn={() => void handleSignIn()}
+        onSignOut={() => void handleSignOut()}
+      />
+
+      <OrdersAdminDrawer
+        open={ordersOpen}
+        initialTab={ordersTab}
+        user={user}
+        storeSettings={storeSettings}
+        razorpayConfigured={razorpayConfigured}
+        products={products}
+        hasCloudProducts={hasCloudProducts}
+        onClose={() => setOrdersOpen(false)}
+        onSignIn={() => void handleSignIn()}
+        onSignOut={() => void handleSignOut()}
+        onSettingsUpdated={(updated) => setStoreSettings(updated)}
+        onProductsChanged={(next) => {
+          setProducts(next);
+          setHasCloudProducts(next.length > 0);
+        }}
+      />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <Storefront />
+    </ErrorBoundary>
+  );
+}
