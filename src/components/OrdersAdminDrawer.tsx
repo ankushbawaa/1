@@ -391,8 +391,14 @@ export function OrdersAdminDrawer({
     const loadAutomation = async () => {
       try {
         const [statusRes, notifSnap, courierSnap, logsSnap] = await Promise.all([
-          fetch('/api/integrations/status')
-            .then((r) => (r.ok ? r.json() : null))
+          fetch('/api/integrations/status', {
+            headers: { Accept: 'application/json' },
+            cache: 'no-store',
+          })
+            .then((r) => {
+              const ct = r.headers.get('content-type') || '';
+              return r.ok && ct.includes('application/json') ? r.json() : null;
+            })
             .catch(() => null),
           getDoc(doc(db, 'notificationSettings', 'default')).catch(() => null),
           getDoc(doc(db, 'courierSettings', 'default')).catch(() => null),
@@ -1812,10 +1818,16 @@ export function OrdersAdminDrawer({
                         {razorpayConfigured ? 'Connected' : 'Waiting for API Keys'}
                       </span>
                     </p>
-                    <p className="text-xs text-[#5A554E] leading-relaxed">
-                      Add <span className="font-mono">RAZORPAY_KEY_ID</span> and{' '}
-                      <span className="font-mono">RAZORPAY_KEY_SECRET</span> in Settings → Secrets.
-                    </p>
+                    {razorpayConfigured ? (
+                      <p className="text-xs text-[#2B5D3A] leading-relaxed">
+                        Live Razorpay Checkout is connected and ready to accept UPI, Cards, and Netbanking.
+                      </p>
+                    ) : (
+                      <p className="text-xs text-[#5A554E] leading-relaxed">
+                        Add <span className="font-mono">RAZORPAY_KEY_ID</span> and{' '}
+                        <span className="font-mono">RAZORPAY_KEY_SECRET</span> in Settings → Secrets.
+                      </p>
+                    )}
                   </div>
 
                   <div>

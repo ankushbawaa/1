@@ -247,19 +247,23 @@ function Storefront() {
     let cancelled = false;
     const checkRazorpay = async () => {
       try {
-        const res = await fetch('/api/payments/razorpay/config');
-        if (!res.ok) return;
+        const res = await fetch('/api/payments/razorpay/config', {
+          headers: { Accept: 'application/json' },
+          cache: 'no-store',
+        });
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || !contentType.includes('application/json')) return;
         const data = (await res.json()) as { configured?: boolean };
         if (!cancelled) setRazorpayConfigured(Boolean(data.configured));
       } catch {
-        // Server not reachable during static preview
+        // Backend endpoint unreachable
       }
     };
     void checkRazorpay();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [ordersOpen, activePage]);
 
   useEffect(() => {
     let cancelled = false;
