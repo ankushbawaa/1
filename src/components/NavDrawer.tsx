@@ -26,6 +26,7 @@ import {
 import { buildWhatsAppUrl, INSTAGRAM_URL, LINKEDIN_URL } from '../data/products';
 import { ADMIN_EMAIL } from '../lib/firebase';
 import type { AdminDrawerTab } from './OrdersAdminDrawer';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type NavPageRoute =
   | 'home'
@@ -315,6 +316,8 @@ export function NavDrawer({
                 </span>
               </div>
             </a>
+
+            <PWAInstallButton variant="drawer" />
           </div>
 
           {isAdmin && (

@@ -62,6 +62,7 @@ import { ReviewsSection } from './components/ReviewsSection';
 import { AdminDrawerTab, OrdersAdminDrawer } from './components/OrdersAdminDrawer';
 import { NavDrawer, NavPageRoute } from './components/NavDrawer';
 import { ScrollReveal } from './components/ScrollReveal';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 
 type SortOption = 'featured' | 'price-asc' | 'price-desc' | 'weight-asc' | 'sale-first';
 
@@ -1374,6 +1375,7 @@ function Storefront() {
                 <Linkedin className="w-3.5 h-3.5" aria-hidden="true" />
                 LinkedIn · Bawa &amp; Co.
               </a>
+              <PWAInstallButton variant="footer" />
             </div>
           </div>
         </div>
@@ -1613,6 +1615,8 @@ function Storefront() {
           setHasCloudProducts(next.length > 0);
         }}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }
