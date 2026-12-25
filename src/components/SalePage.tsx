@@ -19,6 +19,7 @@ interface SalePageProps {
   onOpenDetail: (product: Product) => void;
   onAddToBag: (product: Product, finish: string, quantity: number) => void;
   onBookNow: (product: Product, finish: string, quantity: number) => void;
+  onTryLive?: (product: Product) => void;
   onNavigateBestSellers: () => void;
   onNavigateOrder: () => void;
 }
@@ -32,6 +33,7 @@ export function SalePage({
   onOpenDetail,
   onAddToBag,
   onBookNow,
+  onTryLive,
   onNavigateBestSellers,
   onNavigateOrder,
 }: SalePageProps) {
@@ -136,6 +138,7 @@ export function SalePage({
                   onOpenDetail={onOpenDetail}
                   onAddToBag={onAddToBag}
                   onBookNow={onBookNow}
+                  onTryLive={onTryLive}
                 />
               </ScrollReveal>
             );

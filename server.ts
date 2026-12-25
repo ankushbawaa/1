@@ -238,6 +238,69 @@ app.post(
   }
 );
 
+// Dedicated bounded 3D jewellery model upload endpoint (.glb / .gltf, <= 10 MB)
+app.post(
+  '/api/uploads/model3d',
+  express.json({ limit: '15mb' }),
+  (req: Request, res: Response) => {
+    const ip = req.ip || 'local';
+    if (!checkRateLimit(uploadRateLog, ip, 10)) {
+      res.status(429).json({ error: 'Too many uploads. Please wait a minute.' });
+      return;
+    }
+
+    const body = req.body as { filename?: unknown; dataBase64?: unknown };
+    const rawName = typeof body?.filename === 'string' ? body.filename.toLowerCase().trim() : '';
+    const rawBase64 = typeof body?.dataBase64 === 'string' ? body.dataBase64.trim() : '';
+
+    const isGlb = rawName.endsWith('.glb');
+    const isGltf = rawName.endsWith('.gltf');
+    if (!isGlb && !isGltf) {
+      res.status(400).json({ error: 'Upload a .glb or .gltf 3D jewellery model.' });
+      return;
+    }
+    if (!rawBase64 || !/^[A-Za-z0-9+/=]+$/.test(rawBase64)) {
+      res.status(400).json({ error: 'Invalid model file payload.' });
+      return;
+    }
+
+    const buf = Buffer.from(rawBase64, 'base64');
+    if (buf.length < 20 || buf.length > 10 * 1024 * 1024) {
+      res.status(400).json({ error: '3D model must be between 20 bytes and 10 MB.' });
+      return;
+    }
+
+    if (isGlb) {
+      // GLB binary magic header must be ASCII "glTF" (0x67 0x6C 0x54 0x46)
+      if (buf[0] !== 0x67 || buf[1] !== 0x6c || buf[2] !== 0x54 || buf[3] !== 0x46) {
+        res.status(400).json({ error: 'Invalid GLB binary header.' });
+        return;
+      }
+    } else {
+      try {
+        const parsed = JSON.parse(buf.toString('utf8')) as { asset?: { version?: unknown } };
+        if (!parsed?.asset?.version) {
+          res.status(400).json({ error: 'GLTF JSON must contain asset.version.' });
+          return;
+        }
+      } catch {
+        res.status(400).json({ error: 'Invalid GLTF JSON file.' });
+        return;
+      }
+    }
+
+    const ext = isGlb ? 'glb' : 'gltf';
+    const filename = `model_${crypto.randomBytes(12).toString('hex')}.${ext}`;
+    const targetPath = path.join(uploadsDir, filename);
+    if (!targetPath.startsWith(uploadsDir + path.sep)) {
+      res.status(400).json({ error: 'Invalid target path.' });
+      return;
+    }
+    fs.writeFileSync(targetPath, buf);
+    res.json({ url: `/uploads/${filename}` });
+  }
+);
+
 // Dedicated invoice email route placed before global 64kb JSON parser to accept PDF attachments
 const invoiceEmailRateLog = new Map<string, { count: number; resetAt: number }>();
 

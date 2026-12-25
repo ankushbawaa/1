@@ -58,6 +58,7 @@ import { CatalogManager } from './CatalogManager';
 import { OrderManagementDashboard } from './OrderManagementDashboard';
 import { CustomerCommunicationCentre } from './CustomerCommunicationCentre';
 import { WorkspaceManager } from './WorkspaceManager';
+import { VirtualTryOnManager } from './VirtualTryOnManager';
 import { buildOrderEmailVars, triggerLifecycleEmail } from '../lib/emailAutomation';
 
 interface SubscriberRow {
@@ -79,6 +80,7 @@ interface IntegrationStatus {
 export type AdminDrawerTab =
   | 'oms'
   | 'communications'
+  | 'tryon'
   | 'orders'
   | 'invoices'
   | 'catalog'
@@ -1054,7 +1056,8 @@ export function OrdersAdminDrawer({
     >
       <div
         className={`w-full ${
-          (activeTab === 'oms' || activeTab === 'communications') && isAdmin
+          (activeTab === 'oms' || activeTab === 'communications' || activeTab === 'tryon') &&
+          isAdmin
             ? 'max-w-[96vw] xl:max-w-[1440px]'
             : 'max-w-3xl'
         } h-full bg-[#F8F6F1] border-l border-[#DDD8CF] flex flex-col transition-[max-width] duration-200`}
@@ -1117,6 +1120,7 @@ export function OrdersAdminDrawer({
                   [
                     { id: 'oms', label: 'Order Management' },
                     { id: 'communications', label: 'Email Centre' },
+                    { id: 'tryon', label: 'Try-On Studio' },
                     { id: 'orders', label: `Orders (${orders.length})` },
                     { id: 'invoices', label: 'GST & Invoices' },
                     { id: 'catalog', label: `Products (${products.length})` },
@@ -1157,6 +1161,12 @@ export function OrdersAdminDrawer({
                 <CustomerCommunicationCentre
                   orders={orders}
                   adminEmail={user?.email || 'master_admin'}
+                />
+              ) : activeTab === 'tryon' && isAdmin ? (
+                <VirtualTryOnManager
+                  user={user}
+                  products={products}
+                  onProductsChanged={onProductsChanged}
                 />
               ) : activeTab === 'catalog' && isAdmin ? (
                 <CatalogManager

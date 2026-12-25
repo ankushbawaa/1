@@ -51,6 +51,7 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ResilientImage } from './components/ResilientImage';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { ProductGridCard } from './components/ProductGridCard';
+import { VirtualTryOnStudio } from './components/VirtualTryOnStudio';
 import { CartDrawer } from './components/CartDrawer';
 import { OrderBookingSection } from './components/OrderBookingSection';
 import { BestSellersPage } from './components/BestSellersPage';
@@ -136,6 +137,7 @@ function Storefront() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('featured');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [tryOnProduct, setTryOnProduct] = useState<Product | null>(null);
   const [activeFinishes, setActiveFinishes] = useState<Record<string, string>>(() =>
     Object.fromEntries(STARTER_PRODUCTS.map((p) => [p.id, p.finishes[0].label]))
   );
@@ -318,6 +320,37 @@ function Storefront() {
             description: data.description,
             careNote: data.careNote,
             finishes: data.finishes,
+            sku: typeof data.sku === 'string' && data.sku ? data.sku : undefined,
+            tryOnEnabled:
+              typeof data.tryOnEnabled === 'boolean' ? data.tryOnEnabled : undefined,
+            tryOnImage:
+              typeof data.tryOnImage === 'string' && data.tryOnImage
+                ? data.tryOnImage
+                : undefined,
+            tryOnLeftAsset:
+              typeof data.tryOnLeftAsset === 'string' && data.tryOnLeftAsset
+                ? data.tryOnLeftAsset
+                : undefined,
+            tryOnRightAsset:
+              typeof data.tryOnRightAsset === 'string' && data.tryOnRightAsset
+                ? data.tryOnRightAsset
+                : undefined,
+            tryOnModel3dUrl:
+              typeof data.tryOnModel3dUrl === 'string' && data.tryOnModel3dUrl
+                ? data.tryOnModel3dUrl
+                : undefined,
+            tryOnWidthMm:
+              typeof data.tryOnWidthMm === 'number' ? data.tryOnWidthMm : undefined,
+            tryOnAnchorX:
+              typeof data.tryOnAnchorX === 'number' ? data.tryOnAnchorX : undefined,
+            tryOnAnchorY:
+              typeof data.tryOnAnchorY === 'number' ? data.tryOnAnchorY : undefined,
+            tryOnScale:
+              typeof data.tryOnScale === 'number' ? data.tryOnScale : undefined,
+            tryOnRotationDeg:
+              typeof data.tryOnRotationDeg === 'number'
+                ? data.tryOnRotationDeg
+                : undefined,
           };
         });
         setProducts(cloudProducts);
@@ -715,6 +748,7 @@ function Storefront() {
             onOpenDetail={setSelectedProduct}
             onAddToBag={handleAddToBag}
             onBookNow={handleBookNow}
+            onTryLive={(p) => setTryOnProduct(p)}
             onNavigateHome={() => navigateToSection('collection')}
             onNavigateSale={() => navigateToPage('sale')}
           />
@@ -728,6 +762,7 @@ function Storefront() {
             onOpenDetail={setSelectedProduct}
             onAddToBag={handleAddToBag}
             onBookNow={handleBookNow}
+            onTryLive={(p) => setTryOnProduct(p)}
             onNavigateBestSellers={() => navigateToPage('bestsellers')}
             onNavigateOrder={() => navigateToPage('order')}
           />
@@ -1034,6 +1069,7 @@ function Storefront() {
                             onOpenDetail={setSelectedProduct}
                             onAddToBag={handleAddToBag}
                             onBookNow={handleBookNow}
+                            onTryLive={(p) => setTryOnProduct(p)}
                           />
                         </ScrollReveal>
                       );
@@ -1488,6 +1524,18 @@ function Storefront() {
         }}
         onAddToBag={handleAddToBag}
         onBookNow={handleBookNow}
+        onTryLive={(p) => setTryOnProduct(p)}
+      />
+
+      <VirtualTryOnStudio
+        open={Boolean(tryOnProduct)}
+        initialProduct={tryOnProduct}
+        products={products}
+        wishlistedIds={wishlistIds}
+        onClose={() => setTryOnProduct(null)}
+        onToggleWishlist={toggleWishlist}
+        onAddToBag={handleAddToBag}
+        onViewDetails={(p) => setSelectedProduct(p)}
       />
 
       {/* Saved Wishlist Slide-Over Drawer */}

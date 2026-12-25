@@ -225,7 +225,11 @@ service cloud.firestore {
           'hsnCode', 'gstRate',
           'weightGrams', 'dropLengthMm', 'material', 'tag', 'image',
           'galleryImages', 'shortNote', 'description', 'careNote',
-          'finishes', 'updatedBy', 'updatedAt'
+          'finishes',
+          'sku', 'tryOnEnabled', 'tryOnImage', 'tryOnLeftAsset', 'tryOnRightAsset',
+          'tryOnModel3dUrl', 'tryOnWidthMm', 'tryOnAnchorX', 'tryOnAnchorY',
+          'tryOnScale', 'tryOnRotationDeg',
+          'updatedBy', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
         data.category in ['Bridal Kundan', 'Antique Gold', 'Pearl Drop', 'Meenakari', 'Oxidized Silver'] &&
@@ -245,6 +249,17 @@ service cloud.firestore {
         data.careNote is string && data.careNote.size() <= 220 &&
         data.finishes is list && data.finishes.size() >= 1 && data.finishes.size() <= 6 &&
         isValidProductFinish(data.finishes[0]) &&
+        (!('sku' in data) || (data.sku is string && data.sku.size() <= 40)) &&
+        (!('tryOnEnabled' in data) || data.tryOnEnabled is bool) &&
+        (!('tryOnImage' in data) || (data.tryOnImage is string && data.tryOnImage.size() <= 400)) &&
+        (!('tryOnLeftAsset' in data) || (data.tryOnLeftAsset is string && data.tryOnLeftAsset.size() <= 400)) &&
+        (!('tryOnRightAsset' in data) || (data.tryOnRightAsset is string && data.tryOnRightAsset.size() <= 400)) &&
+        (!('tryOnModel3dUrl' in data) || (data.tryOnModel3dUrl is string && data.tryOnModel3dUrl.size() <= 400)) &&
+        (!('tryOnWidthMm' in data) || ((data.tryOnWidthMm is int || data.tryOnWidthMm is float) && data.tryOnWidthMm >= 5 && data.tryOnWidthMm <= 120)) &&
+        (!('tryOnAnchorX' in data) || ((data.tryOnAnchorX is int || data.tryOnAnchorX is float) && data.tryOnAnchorX >= 0 && data.tryOnAnchorX <= 1)) &&
+        (!('tryOnAnchorY' in data) || ((data.tryOnAnchorY is int || data.tryOnAnchorY is float) && data.tryOnAnchorY >= 0 && data.tryOnAnchorY <= 1)) &&
+        (!('tryOnScale' in data) || ((data.tryOnScale is int || data.tryOnScale is float) && data.tryOnScale >= 0.3 && data.tryOnScale <= 2.5)) &&
+        (!('tryOnRotationDeg' in data) || ((data.tryOnRotationDeg is int || data.tryOnRotationDeg is float) && data.tryOnRotationDeg >= -45 && data.tryOnRotationDeg <= 45)) &&
         data.updatedBy is string && data.updatedBy.size() <= 128 &&
         data.updatedBy == request.auth.uid &&
         data.updatedAt is timestamp;

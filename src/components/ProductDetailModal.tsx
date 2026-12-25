@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Camera,
   Check,
   Heart,
   MessageCircle,
@@ -12,7 +13,13 @@ import {
 } from 'lucide-react';
 import { buildWhatsAppUrl } from '../data/products';
 import { findBuiltinByPin } from '../data/indiaLocations';
-import { Product, formatINR, getProductGallery, getSavingsPercent } from '../types';
+import {
+  Product,
+  formatINR,
+  getProductGallery,
+  getSavingsPercent,
+  isProductTryOnEligible,
+} from '../types';
 import { ResilientImage } from './ResilientImage';
 
 interface ProductDetailModalProps {
@@ -23,6 +30,7 @@ interface ProductDetailModalProps {
   onClose: () => void;
   onAddToBag: (product: Product, finish: string, quantity: number) => void;
   onBookNow: (product: Product, finish: string, quantity: number) => void;
+  onTryLive?: (product: Product) => void;
 }
 
 const METRO_PREFIXES = new Set(['110', '400', '560', '600', '500', '700', '411', '380', '160', '143', '302']);
@@ -35,6 +43,7 @@ export function ProductDetailModal({
   onClose,
   onAddToBag,
   onBookNow,
+  onTryLive,
 }: ProductDetailModalProps) {
   const [selectedFinish, setSelectedFinish] = useState('');
   const [quantity, setQuantity] = useState(1);
@@ -358,6 +367,19 @@ export function ProductDetailModal({
           </div>
 
           <div className="space-y-3 pt-2">
+            {onTryLive && isProductTryOnEligible(product) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onTryLive(product);
+                }}
+                className="w-full py-3 px-5 bg-[#5C1D24] text-[#F8F6F1] text-xs tracking-[0.12em] uppercase font-medium hover:bg-[#49151B] transition-colors flex items-center justify-center gap-2"
+              >
+                <Camera className="w-4 h-4 text-[#DFD2BE]" aria-hidden="true" />
+                TRY IT LIVE
+              </button>
+            )}
             <div className="flex flex-col sm:flex-row gap-2.5">
               <button
                 type="button"

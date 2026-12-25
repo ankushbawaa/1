@@ -32,6 +32,18 @@ export interface Product {
   description: string;
   careNote: string;
   finishes: ProductFinish[];
+  // Virtual Jewellery Studio fields (optional; strictly disabled when assets absent)
+  sku?: string;
+  tryOnEnabled?: boolean;
+  tryOnImage?: string;
+  tryOnLeftAsset?: string;
+  tryOnRightAsset?: string;
+  tryOnModel3dUrl?: string;
+  tryOnWidthMm?: number;
+  tryOnAnchorX?: number;
+  tryOnAnchorY?: number;
+  tryOnScale?: number;
+  tryOnRotationDeg?: number;
 }
 
 export interface CartItem {
@@ -687,6 +699,43 @@ export function getProductGallery(product: Product): string[] {
 export function getSavingsPercent(product: Product): number {
   if (!product.compareAtPrice || product.compareAtPrice <= product.price) return 0;
   return Math.round(((product.compareAtPrice - product.price) / product.compareAtPrice) * 100);
+}
+
+/**
+ * Returns true strictly when a product has explicit try-on enabled AND at least
+ * one real prepared transparent asset or 3D GLB/GLTF model.
+ */
+export function isProductTryOnEligible(product: Product | null | undefined): boolean {
+  if (!product || product.tryOnEnabled === false) return false;
+  const has2D = Boolean(
+    product.tryOnImage?.trim() ||
+      product.tryOnLeftAsset?.trim() ||
+      product.tryOnRightAsset?.trim()
+  );
+  const has3D = Boolean(product.tryOnModel3dUrl?.trim());
+  return Boolean(product.tryOnEnabled && (has2D || has3D));
+}
+
+export function getProductTryOnAsset(
+  product: Product,
+  side: 'left' | 'right'
+): { url: string; mirrored: boolean } | null {
+  if (side === 'left' && product.tryOnLeftAsset?.trim()) {
+    return { url: product.tryOnLeftAsset.trim(), mirrored: false };
+  }
+  if (side === 'right' && product.tryOnRightAsset?.trim()) {
+    return { url: product.tryOnRightAsset.trim(), mirrored: false };
+  }
+  if (product.tryOnImage?.trim()) {
+    return { url: product.tryOnImage.trim(), mirrored: side === 'right' };
+  }
+  if (product.tryOnLeftAsset?.trim()) {
+    return { url: product.tryOnLeftAsset.trim(), mirrored: side === 'right' };
+  }
+  if (product.tryOnRightAsset?.trim()) {
+    return { url: product.tryOnRightAsset.trim(), mirrored: side === 'left' };
+  }
+  return null;
 }
 
 // ============================================================================

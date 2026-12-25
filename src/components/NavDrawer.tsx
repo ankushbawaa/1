@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { User } from 'firebase/auth';
 import {
+  Camera,
   ClipboardList,
   Cloud,
   CreditCard,
@@ -326,6 +327,24 @@ export function NavDrawer({
               <p className="px-4 text-[11px] uppercase tracking-[0.16em] text-[#8A6D3B] mb-1">
                 Owner Controls
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenOrdersTab('tryon');
+                }}
+                className="w-full text-left px-4 py-2.5 flex items-start gap-3.5 text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+              >
+                <Camera className="w-4 h-4 mt-0.5 text-[#5C1D24] shrink-0" />
+                <div>
+                  <span className="block text-sm font-medium">
+                    Virtual Try-On Manager
+                  </span>
+                  <span className="block text-xs text-[#5A554E]">
+                    Transparent PNG cutouts, 3D GLB &amp; ear anchor fit
+                  </span>
+                </div>
+              </button>
               <button
                 type="button"
                 onClick={() => {

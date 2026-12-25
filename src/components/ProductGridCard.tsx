@@ -1,5 +1,10 @@
-import { Heart } from 'lucide-react';
-import { Product, formatINR, getSavingsPercent } from '../types';
+import { Camera, Heart } from 'lucide-react';
+import {
+  Product,
+  formatINR,
+  getSavingsPercent,
+  isProductTryOnEligible,
+} from '../types';
 import { ResilientImage } from './ResilientImage';
 
 interface ProductGridCardProps {
@@ -12,6 +17,7 @@ interface ProductGridCardProps {
   onOpenDetail: (product: Product) => void;
   onAddToBag: (product: Product, finish: string, quantity: number) => void;
   onBookNow: (product: Product, finish: string, quantity: number) => void;
+  onTryLive?: (product: Product) => void;
 }
 
 export function ProductGridCard({
@@ -24,6 +30,7 @@ export function ProductGridCard({
   onOpenDetail,
   onAddToBag,
   onBookNow,
+  onTryLive,
 }: ProductGridCardProps) {
   const displayTag = badgeNote || product.tag;
   const hoverImage = product.galleryImages?.[0];
@@ -80,6 +87,21 @@ export function ProductGridCard({
               }`}
               aria-hidden="true"
             />
+          </button>
+        )}
+
+        {onTryLive && isProductTryOnEligible(product) && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onTryLive(product);
+            }}
+            aria-label={`Try ${product.name} live with camera`}
+            className="absolute top-3 left-3 px-2.5 h-8 flex items-center gap-1.5 bg-[#5C1D24]/92 text-[#F8F6F1] border border-[#DFD2BE]/40 text-[10px] uppercase tracking-[0.1em] font-medium hover:bg-[#49151B] transition-colors"
+          >
+            <Camera className="w-3 h-3" aria-hidden="true" />
+            <span>Try Live</span>
           </button>
         )}
 

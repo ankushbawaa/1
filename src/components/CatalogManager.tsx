@@ -257,6 +257,19 @@ export function CatalogManager({
         if (typeof p.compareAtPrice === 'number' && p.compareAtPrice > 0) {
           docPayload.compareAtPrice = p.compareAtPrice;
         }
+        if (p.sku) docPayload.sku = p.sku;
+        if (typeof p.tryOnEnabled === 'boolean') docPayload.tryOnEnabled = p.tryOnEnabled;
+        if (p.tryOnImage) docPayload.tryOnImage = p.tryOnImage;
+        if (p.tryOnLeftAsset) docPayload.tryOnLeftAsset = p.tryOnLeftAsset;
+        if (p.tryOnRightAsset) docPayload.tryOnRightAsset = p.tryOnRightAsset;
+        if (p.tryOnModel3dUrl) docPayload.tryOnModel3dUrl = p.tryOnModel3dUrl;
+        if (typeof p.tryOnWidthMm === 'number') docPayload.tryOnWidthMm = p.tryOnWidthMm;
+        if (typeof p.tryOnAnchorX === 'number') docPayload.tryOnAnchorX = p.tryOnAnchorX;
+        if (typeof p.tryOnAnchorY === 'number') docPayload.tryOnAnchorY = p.tryOnAnchorY;
+        if (typeof p.tryOnScale === 'number') docPayload.tryOnScale = p.tryOnScale;
+        if (typeof p.tryOnRotationDeg === 'number') {
+          docPayload.tryOnRotationDeg = p.tryOnRotationDeg;
+        }
         await setDoc(doc(db, 'products', p.id), docPayload);
       }
       onProductsChanged([...STARTER_PRODUCTS]);
@@ -389,8 +402,9 @@ export function CatalogManager({
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
       };
-      await setDoc(doc(db, 'products', targetId), firestorePayload);
+      await setDoc(doc(db, 'products', targetId), firestorePayload, { merge: true });
 
+      const prevProduct = products.find((p) => p.id === targetId);
       const savedProduct: Product = {
         id: targetId,
         name: cleanName,
@@ -410,6 +424,17 @@ export function CatalogManager({
         description: cleanDesc,
         careNote: cleanCare,
         finishes,
+        sku: prevProduct?.sku,
+        tryOnEnabled: prevProduct?.tryOnEnabled,
+        tryOnImage: prevProduct?.tryOnImage,
+        tryOnLeftAsset: prevProduct?.tryOnLeftAsset,
+        tryOnRightAsset: prevProduct?.tryOnRightAsset,
+        tryOnModel3dUrl: prevProduct?.tryOnModel3dUrl,
+        tryOnWidthMm: prevProduct?.tryOnWidthMm,
+        tryOnAnchorX: prevProduct?.tryOnAnchorX,
+        tryOnAnchorY: prevProduct?.tryOnAnchorY,
+        tryOnScale: prevProduct?.tryOnScale,
+        tryOnRotationDeg: prevProduct?.tryOnRotationDeg,
       };
 
       const exists = products.some((p) => p.id === targetId);
