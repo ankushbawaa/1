@@ -126,6 +126,146 @@ app.post(
   }
 );
 
+// Dedicated invoice email route placed before global 64kb JSON parser to accept PDF attachments
+const invoiceEmailRateLog = new Map<string, { count: number; resetAt: number }>();
+
+function isValidGoogleChatWebhook(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'chat.googleapis.com' &&
+      parsed.pathname.startsWith('/v1/spaces/') &&
+      parsed.pathname.includes('/messages')
+    );
+  } catch {
+    return false;
+  }
+}
+
+app.use(
+  '/api/invoices/send-email',
+  express.json({ limit: '5mb' }),
+  async (req: Request, res: Response) => {
+    if (req.method !== 'POST') {
+      res.status(405).json({ success: false, reason: 'Method not allowed.' });
+      return;
+    }
+    const ip = req.ip || 'local';
+    if (!checkRateLimit(invoiceEmailRateLog, ip, 15)) {
+      res.status(429).json({ success: false, reason: 'Too many invoice email attempts. Please wait a minute.' });
+      return;
+    }
+
+    const body = req.body as {
+      orderNumber?: string;
+      invoiceNumber?: string;
+      customerName?: string;
+      recipientEmail?: string;
+      totalAmount?: number;
+      itemsSummary?: string;
+      pdfBase64?: string;
+    };
+
+    const orderNumber = String(body?.orderNumber || '').trim();
+    const invoiceNumber = String(body?.invoiceNumber || '').trim().slice(0, 64);
+    const customerName = String(body?.customerName || 'Valued Patron').trim().slice(0, 80);
+    const recipientEmail = String(body?.recipientEmail || '').trim().slice(0, 120);
+    const totalAmount = Number(body?.totalAmount || 0);
+    const itemsSummary = String(body?.itemsSummary || '').trim().slice(0, 400);
+    const pdfBase64 = typeof body?.pdfBase64 === 'string' ? body.pdfBase64.trim() : '';
+
+    if (
+      !/^[A-Za-z0-9\-_]{3,28}$/.test(orderNumber) ||
+      !recipientEmail ||
+      !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(recipientEmail)
+    ) {
+      res.status(400).json({ success: false, reason: 'Invalid order number or recipient email.' });
+      return;
+    }
+
+    const smtp = getSmtpConfig();
+    if (!smtp) {
+      res.status(503).json({
+        success: false,
+        reason: 'SMTP email server is not configured in environment (SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM).',
+      });
+      return;
+    }
+
+    try {
+      const transporter = nodemailer.createTransport({
+        host: smtp.host,
+        port: smtp.port,
+        secure: smtp.port === 465,
+        auth: { user: smtp.user, pass: smtp.pass },
+      });
+
+      const safeNum = invoiceNumber.replace(/[^a-zA-Z0-9\-_]/g, '_') || orderNumber;
+      const attachments: Array<{ filename: string; content: Buffer; contentType: string }> = [];
+
+      if (pdfBase64) {
+        try {
+          const cleanBase64 = pdfBase64.replace(/^data:application\/pdf;base64,/, '');
+          const pdfBuffer = Buffer.from(cleanBase64, 'base64');
+          // Verify genuine PDF header (%PDF) and bounded size (< 4 MB)
+          const isPdfHeader =
+            pdfBuffer.length > 50 &&
+            pdfBuffer.length <= 4 * 1024 * 1024 &&
+            pdfBuffer.subarray(0, 4).toString('ascii') === '%PDF';
+          if (isPdfHeader) {
+            attachments.push({
+              filename: `BawaAndCo-Invoice-${safeNum}.pdf`,
+              content: pdfBuffer,
+              contentType: 'application/pdf',
+            });
+          }
+        } catch {
+          // Continue sending without attachment if buffer conversion fails
+        }
+      }
+
+      const html = `
+        <div style="font-family:Georgia,serif;background:#F8F6F1;padding:36px;color:#141311;">
+          <div style="max-width:580px;margin:0 auto;background:#FFFFFF;border:1px solid #DDD8CF;padding:36px;">
+            <p style="font-family:sans-serif;font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#8A6D3B;margin:0 0 10px;">Bawa &amp; Co. · Maison Aurelle</p>
+            <h1 style="font-size:24px;font-weight:normal;margin:0 0 16px;color:#141311;">Official Tax Invoice — ${escapeHtml(invoiceNumber || orderNumber)}</h1>
+            <p style="font-family:sans-serif;font-size:14px;color:#5A554E;line-height:1.6;">
+              Dear ${escapeHtml(customerName)}, thank you for your order with Bawa &amp; Co. Please find your official GST Tax Invoice ${attachments.length > 0 ? 'attached ' : ''}for Order <strong>${escapeHtml(orderNumber)}</strong>.
+            </p>
+            ${itemsSummary ? `<p style="font-family:sans-serif;font-size:13px;color:#141311;border-top:1px solid #DDD8CF;padding-top:12px;margin-top:16px;"><strong>Items:</strong> ${escapeHtml(itemsSummary)}</p>` : ''}
+            ${totalAmount > 0 ? `<p style="font-family:sans-serif;font-size:13px;color:#141311;"><strong>Grand Total:</strong> ₹${Math.round(totalAmount).toLocaleString('en-IN')}</p>` : ''}
+            <p style="font-family:sans-serif;font-size:12px;color:#5A554E;margin-top:20px;line-height:1.5;">
+              You can keep this invoice for your warranty, insurance, and records. Should you have any questions or bespoke requests, our concierge atelier is delighted to assist.
+            </p>
+            <p style="font-family:sans-serif;font-size:11px;color:#767067;margin-top:32px;border-top:1px solid #DDD8CF;padding-top:14px;">
+              Handcrafted Indian Jhumkas · Bawa &amp; Co. · +91 7696667410
+            </p>
+          </div>
+        </div>`;
+
+      const info = await transporter.sendMail({
+        from: smtp.from,
+        to: recipientEmail,
+        subject: `Bawa & Co. | Tax Invoice ${invoiceNumber || orderNumber}`,
+        html,
+        attachments,
+      });
+
+      res.json({
+        success: true,
+        messageId: info.messageId,
+        sentAt: new Date().toISOString(),
+        recipient: recipientEmail,
+        attachedPdf: attachments.length > 0,
+      });
+    } catch (err) {
+      const reason = err instanceof Error ? err.message.slice(0, 200) : 'SMTP transmission failed.';
+      res.status(500).json({ success: false, reason });
+    }
+  }
+);
+
 app.use(express.json({ limit: '64kb' }));
 
 function escapeHtml(raw: string): string {
@@ -1064,6 +1204,125 @@ app.get('/api/postal/pincode', async (req: Request, res: Response) => {
     res.json({ results: [] });
   } finally {
     clearTimeout(timeout);
+  }
+});
+
+// ==================== GOOGLE SPACE / GOOGLE CHAT WEBHOOK INTEGRATION ====================
+const spaceDedupeCache = new Map<string, number>();
+const spaceRateLog = new Map<string, { count: number; resetAt: number }>();
+
+app.get('/api/space/status', (_req: Request, res: Response) => {
+  const configured = Boolean(
+    (process.env.GOOGLE_SPACE_WEBHOOK_URL || process.env.GOOGLE_CHAT_WEBHOOK_URL || '').trim()
+  );
+  res.json({ configured });
+});
+
+app.post('/api/space/notify', async (req: Request, res: Response) => {
+  const ip = req.ip || 'local';
+  if (!checkRateLimit(spaceRateLog, ip, 20)) {
+    res.status(429).json({ success: false, reason: 'Too many notification requests.' });
+    return;
+  }
+
+  const body = req.body as {
+    event?: 'new_order' | 'dispatched' | 'delivered' | 'test';
+    orderNumber?: string;
+    customerName?: string;
+    totalAmount?: number;
+    itemsSummary?: string;
+    awbNumber?: string;
+    courierName?: string;
+    webhookUrl?: string;
+  };
+
+  const envWebhookUrl = (
+    process.env.GOOGLE_SPACE_WEBHOOK_URL ||
+    process.env.GOOGLE_CHAT_WEBHOOK_URL ||
+    ''
+  ).trim();
+  const candidateWebhook = String(body?.webhookUrl || '').trim();
+  const webhookUrl = candidateWebhook || envWebhookUrl;
+
+  if (!webhookUrl) {
+    res.status(400).json({
+      success: false,
+      reason: 'No Google Space webhook URL configured in Admin Settings or GOOGLE_SPACE_WEBHOOK_URL env var.',
+    });
+    return;
+  }
+
+  if (!isValidGoogleChatWebhook(webhookUrl)) {
+    res.status(400).json({
+      success: false,
+      reason: 'Invalid webhook URL. Must be an HTTPS Google Chat incoming webhook (https://chat.googleapis.com/v1/spaces/.../messages).',
+    });
+    return;
+  }
+
+  const allowedEvents = new Set(['new_order', 'dispatched', 'delivered', 'test']);
+  const event = allowedEvents.has(String(body?.event))
+    ? (body.event as 'new_order' | 'dispatched' | 'delivered' | 'test')
+    : 'new_order';
+  const orderNumber = String(body?.orderNumber || 'TEST').trim().slice(0, 32);
+  const customerName = String(body?.customerName || 'Client').trim().slice(0, 80);
+  const totalAmount = Number.isFinite(Number(body?.totalAmount)) ? Math.max(0, Number(body.totalAmount)) : 0;
+  const itemsSummary = String(body?.itemsSummary || '').trim().slice(0, 300);
+  const awbNumber = String(body?.awbNumber || '').trim().slice(0, 40);
+  const courierName = String(body?.courierName || 'Courier').trim().slice(0, 60);
+
+  // Deduplication check & cache pruning: prevent duplicate event within 5 minutes
+  const now = Date.now();
+  if (spaceDedupeCache.size > 500) {
+    for (const [k, ts] of spaceDedupeCache.entries()) {
+      if (now - ts > 600_000) spaceDedupeCache.delete(k);
+    }
+  }
+  const dedupeKey = `${orderNumber}:${event}`;
+  const lastSent = spaceDedupeCache.get(dedupeKey);
+  if (lastSent && now - lastSent < 300_000 && event !== 'test') {
+    res.json({ success: true, duplicate: true, message: 'Duplicate notification suppressed.' });
+    return;
+  }
+  spaceDedupeCache.set(dedupeKey, now);
+
+  // Format rich Google Space / Chat Card
+  let title = 'Bawa & Co. · New Order Received';
+  let subtitle = `Order ${orderNumber}`;
+  if (event === 'dispatched') {
+    title = 'Bawa & Co. · Order Dispatched';
+    subtitle = `Order ${orderNumber} · AWB: ${awbNumber || 'Assigned'} (${courierName})`;
+  } else if (event === 'delivered') {
+    title = 'Bawa & Co. · Order Delivered';
+    subtitle = `Order ${orderNumber} · Delivered to ${customerName}`;
+  } else if (event === 'test') {
+    title = 'Bawa & Co. · Google Space Test Ping';
+    subtitle = 'Connection Verified';
+  }
+
+  const textMessage = `*${title}*\n${subtitle}\n• *Customer:* ${customerName}\n• *Total Amount:* ₹${Math.round(totalAmount).toLocaleString('en-IN')}${itemsSummary ? `\n• *Items:* ${itemsSummary}` : ''}${awbNumber ? `\n• *AWB Tracking:* ${awbNumber} (${courierName})` : ''}\n• *Date:* ${new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })}`;
+
+  try {
+    const upstreamRes = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: textMessage }),
+      signal: AbortSignal.timeout(8000),
+    });
+
+    if (!upstreamRes.ok) {
+      const errBody = await upstreamRes.text();
+      res.status(502).json({
+        success: false,
+        reason: `Google Space webhook returned HTTP ${upstreamRes.status}: ${errBody.slice(0, 160)}`,
+      });
+      return;
+    }
+
+    res.json({ success: true, delivered: true, timestamp: new Date().toISOString() });
+  } catch (err) {
+    const reason = err instanceof Error ? err.message.slice(0, 180) : 'Failed to reach Google Space webhook.';
+    res.status(500).json({ success: false, reason });
   }
 });
 

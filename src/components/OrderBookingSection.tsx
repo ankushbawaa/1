@@ -660,6 +660,19 @@ export function OrderBookingSection({
       settings: notifSettings,
     });
 
+    // Notify admin Google Space if configured on server
+    void fetch('/api/space/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        event: 'new_order',
+        orderNumber: payload.orderNumber,
+        customerName: payload.cleanName,
+        totalAmount,
+        itemsSummary,
+      }),
+    }).catch(() => undefined);
+
     setReceipt({
       orderNumber: payload.orderNumber,
       invoice: { id: invoiceId, ...invoiceData },

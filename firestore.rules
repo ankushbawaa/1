@@ -121,6 +121,10 @@ service cloud.firestore {
           'subtotal', 'shippingFee', 'giftPack', 'giftPackFee',
           'discountCode', 'discountAmount', 'totalAmount', 'notes',
           'whatsappOptIn', 'awbNumber', 'courierName', 'invoiceNumber', 'invoiceId',
+          'trackingUrl', 'trackingShared', 'trackingSharedAt', 'orderConfirmed', 'orderConfirmedAt',
+          'packed', 'packedAt', 'packedBy', 'dispatchDate', 'dispatchedAt', 'dispatchedBy', 'deliveryDate',
+          'invoiceEmailSent', 'invoiceEmailSentAt', 'invoiceEmailRecipient', 'invoiceEmailStatus', 'invoiceEmailFailureReason',
+          'adminRemarks', 'processingStatus',
           'cancelReason', 'returnStatus', 'returnReason', 'deliveredAt',
           'createdAt', 'updatedAt'
         ]) &&
@@ -159,6 +163,21 @@ service cloud.firestore {
         (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 60)) &&
         (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 64)) &&
         (!('invoiceId' in data) || (data.invoiceId is string && data.invoiceId.size() <= 128)) &&
+        (!('trackingUrl' in data) || (data.trackingUrl is string && data.trackingUrl.size() <= 400)) &&
+        (!('trackingShared' in data) || data.trackingShared is bool) &&
+        (!('orderConfirmed' in data) || data.orderConfirmed is bool) &&
+        (!('packed' in data) || data.packed is bool) &&
+        (!('packedBy' in data) || (data.packedBy is string && data.packedBy.size() <= 120)) &&
+        (!('dispatchDate' in data) || (data.dispatchDate is string && data.dispatchDate.size() <= 40)) &&
+        (!('dispatchedBy' in data) || (data.dispatchedBy is string && data.dispatchedBy.size() <= 120)) &&
+        (!('deliveryDate' in data) || (data.deliveryDate is string && data.deliveryDate.size() <= 40)) &&
+        (!('invoiceEmailSent' in data) || data.invoiceEmailSent is bool) &&
+        (!('invoiceEmailSentAt' in data) || (data.invoiceEmailSentAt is string && data.invoiceEmailSentAt.size() <= 60)) &&
+        (!('invoiceEmailRecipient' in data) || (data.invoiceEmailRecipient is string && data.invoiceEmailRecipient.size() <= 120)) &&
+        (!('invoiceEmailStatus' in data) || (data.invoiceEmailStatus is string && data.invoiceEmailStatus.size() <= 30)) &&
+        (!('invoiceEmailFailureReason' in data) || (data.invoiceEmailFailureReason is string && data.invoiceEmailFailureReason.size() <= 200)) &&
+        (!('adminRemarks' in data) || (data.adminRemarks is string && data.adminRemarks.size() <= 500)) &&
+        (!('processingStatus' in data) || (data.processingStatus is string && data.processingStatus.size() <= 40)) &&
         (!('cancelReason' in data) || (data.cancelReason is string && data.cancelReason.size() <= 300)) &&
         (!('returnStatus' in data) || data.returnStatus in ['none', 'requested', 'approved', 'rejected', 'refunded']) &&
         (!('returnReason' in data) || (data.returnReason is string && data.returnReason.size() <= 300)) &&
@@ -585,6 +604,29 @@ service cloud.firestore {
       );
       allow update: if false;
       allow delete: if isAdmin() && isValidId(subId);
+    }
+
+    // --- Order Activity Audit Logs (Master admin read/create, immutable history) ---
+    match /orderActivities/{actId} {
+      allow get, list: if isAdmin();
+      allow create: if (
+        isAdmin() &&
+        isValidId(actId) &&
+        incoming().orderId is string && incoming().orderId.size() >= 1 &&
+        incoming().orderNumber is string && incoming().orderNumber.matches('^BC-[0-9]{6}$') &&
+        incoming().action is string && incoming().action.size() <= 50 &&
+        incoming().title is string && incoming().title.size() <= 120 &&
+        incoming().detail is string && incoming().detail.size() <= 500 &&
+        incoming().performedBy is string && incoming().performedBy.size() <= 120 &&
+        incoming().createdAt == request.time
+      );
+      allow update, delete: if false;
+    }
+
+    // --- Staff and Role Permissions (Master Admin manage; verified users read) ---
+    match /staff/{staffId} {
+      allow get, list: if isVerifiedUser();
+      allow create, update, delete: if isAdmin() && isValidId(staffId);
     }
   }
 }

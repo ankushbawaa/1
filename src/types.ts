@@ -104,15 +104,86 @@ export interface OrderRecord {
   whatsappOptIn?: boolean;
   awbNumber?: string;
   courierName?: string;
+  trackingUrl?: string;
+  trackingShared?: boolean;
+  trackingSharedAt?: Timestamp | null;
   invoiceNumber?: string;
   invoiceId?: string;
+  invoiceEmailSent?: boolean;
+  invoiceEmailSentAt?: string;
+  invoiceEmailRecipient?: string;
+  invoiceEmailStatus?: 'pending' | 'sent' | 'failed';
+  invoiceEmailFailureReason?: string;
+  orderConfirmed?: boolean;
+  orderConfirmedAt?: Timestamp | null;
+  packed?: boolean;
+  packedAt?: Timestamp | null;
+  packedBy?: string;
+  dispatchDate?: string;
+  dispatchedAt?: Timestamp | null;
+  dispatchedBy?: string;
+  deliveryDate?: string;
+  deliveredAt?: Timestamp | null;
+  adminRemarks?: string;
+  processingStatus?: 'pending' | 'processing' | 'packed' | 'dispatched' | 'delivered' | 'cancelled';
   cancelReason?: string;
   returnStatus?: ReturnStatus;
   returnReason?: string;
-  deliveredAt?: Timestamp | null;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
+
+export type StaffRole = 'master_admin' | 'operations' | 'accounts';
+
+export interface StaffMemberRecord {
+  id: string;
+  email: string;
+  name: string;
+  role: StaffRole;
+  active: boolean;
+  createdAtIso?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export interface OrderActivityLogRecord {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  action:
+    | 'order_placed'
+    | 'payment_confirmed'
+    | 'invoice_generated'
+    | 'invoice_email_sent'
+    | 'invoice_email_failed'
+    | 'order_confirmed'
+    | 'packing_completed'
+    | 'awb_entered'
+    | 'tracking_shared'
+    | 'order_dispatched'
+    | 'order_delivered'
+    | 'order_cancelled'
+    | 'remark_added'
+    | 'status_changed';
+  title: string;
+  detail: string;
+  performedBy: string;
+  timestampIso: string;
+  createdAt?: Timestamp | null;
+}
+
+export type OmsSectionKey =
+  | 'overview'
+  | 'all_orders'
+  | 'today_orders'
+  | 'pending_orders'
+  | 'invoice_mgmt'
+  | 'packing_dispatch'
+  | 'awb_tracking'
+  | 'delivered_orders'
+  | 'daily_excel'
+  | 'monthly_reports'
+  | 'staff_activity'
+  | 'settings';
 
 export interface PublicTrackingRecord {
   orderNumber: string;

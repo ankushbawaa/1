@@ -55,6 +55,7 @@ import {
   formatINRDec,
 } from '../types';
 import { CatalogManager } from './CatalogManager';
+import { OrderManagementDashboard } from './OrderManagementDashboard';
 import { WorkspaceManager } from './WorkspaceManager';
 
 interface SubscriberRow {
@@ -74,6 +75,7 @@ interface IntegrationStatus {
 }
 
 export type AdminDrawerTab =
+  | 'oms'
   | 'orders'
   | 'invoices'
   | 'catalog'
@@ -157,6 +159,7 @@ export function OrdersAdminDrawer({
     Boolean(user?.emailVerified);
 
   const [activeTab, setActiveTab] = useState<AdminDrawerTab>(initialTab);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [orders, setOrders] = useState<OrderRecord[]>([]);
   const [returnRequests, setReturnRequests] = useState<ReturnRequestRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -310,17 +313,17 @@ export function OrdersAdminDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, user, isAdmin]);
+  }, [open, user, isAdmin, refreshTick]);
 
-  // Load GST Settings & Invoices
+  // Load GST Settings & Invoices (also used by OMS dashboard)
   useEffect(() => {
-    if (!open || !isAdmin || activeTab !== 'invoices') return;
+    if (!open || !isAdmin || (activeTab !== 'invoices' && activeTab !== 'oms')) return;
     let cancelled = false;
     const loadGst = async () => {
       try {
         const [gstSnap, invSnap] = await Promise.all([
           getDoc(doc(db, 'gstSettings', 'public')),
-          getDocs(query(collection(db, 'invoices'), limit(80))),
+          getDocs(query(collection(db, 'invoices'), limit(100))),
         ]);
         if (cancelled) return;
         if (gstSnap.exists()) {
@@ -344,7 +347,7 @@ export function OrdersAdminDrawer({
     return () => {
       cancelled = true;
     };
-  }, [open, isAdmin, activeTab]);
+  }, [open, isAdmin, activeTab, refreshTick]);
 
   // Load Reviews for moderation
   useEffect(() => {
@@ -1018,7 +1021,9 @@ export function OrdersAdminDrawer({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-3xl h-full bg-[#F8F6F1] border-l border-[#DDD8CF] flex flex-col"
+        className={`w-full ${
+          activeTab === 'oms' && isAdmin ? 'max-w-[96vw] xl:max-w-[1440px]' : 'max-w-3xl'
+        } h-full bg-[#F8F6F1] border-l border-[#DDD8CF] flex flex-col transition-[max-width] duration-200`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between px-6 py-5 border-b border-[#DDD8CF]">
@@ -1076,6 +1081,7 @@ export function OrdersAdminDrawer({
               <div className="flex border-b border-[#DDD8CF] px-6 gap-5 bg-[#FFFFFF] overflow-x-auto">
                 {(
                   [
+                    { id: 'oms', label: 'Order Management' },
                     { id: 'orders', label: `Orders (${orders.length})` },
                     { id: 'invoices', label: 'GST & Invoices' },
                     { id: 'catalog', label: `Products (${products.length})` },
@@ -1102,7 +1108,17 @@ export function OrdersAdminDrawer({
             )}
 
             <div className="flex-1 overflow-y-auto px-6 py-6">
-              {activeTab === 'catalog' && isAdmin ? (
+              {activeTab === 'oms' && isAdmin ? (
+                <OrderManagementDashboard
+                  user={user}
+                  orders={orders}
+                  invoices={invoices}
+                  onOrderUpdated={(updated) =>
+                    setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)))
+                  }
+                  onRefreshOrders={() => setRefreshTick((n) => n + 1)}
+                />
+              ) : activeTab === 'catalog' && isAdmin ? (
                 <CatalogManager
                   user={user}
                   products={products}

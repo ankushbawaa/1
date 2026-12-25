@@ -155,6 +155,34 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "createdAt"]
+    },
+    "OrderActivity": {
+      "title": "OrderActivity",
+      "description": "Immutable order event history and staff accountability audit log.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1 },
+        "orderNumber": { "type": "string", "pattern": "^BC-[0-9]{6}$" },
+        "action": { "type": "string", "maxLength": 50 },
+        "title": { "type": "string", "maxLength": 120 },
+        "detail": { "type": "string", "maxLength": 500 },
+        "performedBy": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "orderNumber", "action", "title", "detail", "performedBy", "createdAt"]
+    },
+    "Staff": {
+      "title": "Staff",
+      "description": "Store operational staff accounts with role-based permissions.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["master_admin", "operations", "accounts"] },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "active"]
     }
   },
   "firestore": {
@@ -165,6 +193,8 @@
     "/publicTracking/{orderNumber}": { "schema": { "$ref": "#/entities/PublicTracking" }, "description": "PII-free public order status mirror." },
     "/awbIndex/{awbNumber}": { "schema": { "$ref": "#/entities/AwbIndex" }, "description": "PII-free AWB -> Order ID lookup." },
     "/coupons/{code}": { "schema": { "$ref": "#/entities/Coupon" }, "description": "Exact-code promo lookup, admin managed." },
-    "/newsletterSubscribers/{subId}": { "schema": { "$ref": "#/entities/NewsletterSubscriber" }, "description": "Private list signups (admin read only)." }
+    "/newsletterSubscribers/{subId}": { "schema": { "$ref": "#/entities/NewsletterSubscriber" }, "description": "Private list signups (admin read only)." },
+    "/orderActivities/{actId}": { "schema": { "$ref": "#/entities/OrderActivity" }, "description": "Immutable order event history and staff accountability audit log." },
+    "/staff/{staffId}": { "schema": { "$ref": "#/entities/Staff" }, "description": "Operational staff role permissions." }
   }
 }

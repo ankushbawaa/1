@@ -326,6 +326,24 @@ export function NavDrawer({
                 type="button"
                 onClick={() => {
                   onClose();
+                  onOpenOrdersTab('oms');
+                }}
+                className="w-full text-left px-4 py-2.5 flex items-start gap-3.5 text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+              >
+                <ClipboardList className="w-4 h-4 mt-0.5 text-[#8A6D3B] shrink-0" />
+                <div>
+                  <span className="block text-sm font-medium">
+                    Order Management &amp; Dispatch
+                  </span>
+                  <span className="block text-xs text-[#5A554E]">
+                    Excel registers, checkboxes, AWB &amp; staff log
+                  </span>
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
                   onOpenOrdersTab('workspace');
                 }}
                 className="w-full text-left px-4 py-2.5 flex items-start gap-3.5 text-[#141311] hover:bg-[#EFEDE7] transition-colors"
