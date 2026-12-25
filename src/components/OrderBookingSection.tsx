@@ -27,6 +27,7 @@ import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../lib/fir
 import { computeOrderLookupKey, saveLocalGuestOrder } from '../lib/crypto';
 import { downloadInvoicePdf, printInvoicePdf } from '../lib/invoicePdf';
 import { dispatchOrderNotification } from '../lib/notifications';
+import { getPublicSiteOrigin, triggerLifecycleEmail } from '../lib/emailAutomation';
 import {
   BLUEPRINT_LIMITS,
   CartItem,
@@ -659,6 +660,53 @@ export function OrderBookingSection({
       itemsSummary,
       settings: notifSettings,
     });
+
+    // Automated Branded Customer Email Communication (never falsely claims paid)
+    if (payload.cleanEmail) {
+      const origin = getPublicSiteOrigin();
+      const baseVars = {
+        customerName: payload.cleanName,
+        customerEmail: payload.cleanEmail,
+        orderNumber: payload.orderNumber,
+        orderTotal: totalAmount,
+        itemsSummary,
+        paymentMethod:
+          paymentMethod === 'cod'
+            ? 'Cash on Delivery (COD)'
+            : 'Razorpay Online Payment',
+        paymentStatus:
+          payload.paymentStatus === 'paid'
+            ? 'Paid (Verified)'
+            : paymentMethod === 'cod'
+              ? 'Pending (Pay on Delivery)'
+              : 'Pending Confirmation',
+        paymentRef: payload.paymentRef || '',
+        invoiceNumber,
+        deliveryAddress: [payload.cleanAddress, payload.cleanCity, payload.cleanPostal]
+          .filter(Boolean)
+          .join(', '),
+        trackingUrl: `${origin}/#track?order=${encodeURIComponent(payload.orderNumber)}`,
+        siteUrl: origin,
+      };
+      void triggerLifecycleEmail({
+        event: 'order_confirmation',
+        orderNumber: payload.orderNumber,
+        recipientEmail: payload.cleanEmail,
+        customerName: payload.cleanName,
+        vars: baseVars,
+        performedBy: 'checkout_order_created',
+      });
+      if (payload.paymentStatus === 'paid' && payload.paymentRef) {
+        void triggerLifecycleEmail({
+          event: 'payment_confirmation',
+          orderNumber: payload.orderNumber,
+          recipientEmail: payload.cleanEmail,
+          customerName: payload.cleanName,
+          vars: baseVars,
+          performedBy: 'razorpay_payment_verified',
+        });
+      }
+    }
 
     // Notify admin Google Space if configured on server
     void fetch('/api/space/notify', {

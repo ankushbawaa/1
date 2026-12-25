@@ -49,6 +49,7 @@ import {
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { dispatchOrderNotification } from '../lib/notifications';
+import { buildOrderEmailVars, triggerLifecycleEmail } from '../lib/emailAutomation';
 import {
   InvoiceRecord,
   OmsSectionKey,
@@ -448,6 +449,17 @@ export function OrderManagementDashboard({
         detail: next ? 'Staff reviewed order and confirmed production' : 'Order confirmation unmarked',
       }
     );
+    if (next && order.customerEmail) {
+      void triggerLifecycleEmail({
+        event: 'order_processing',
+        orderNumber: order.orderNumber,
+        recipientEmail: order.customerEmail,
+        customerName: order.customerName,
+        vars: buildOrderEmailVars(order),
+        isAdminCaller: true,
+        performedBy: user?.email || 'staff',
+      });
+    }
   };
 
   // Toggle Product Packed Checkbox
@@ -467,6 +479,17 @@ export function OrderManagementDashboard({
         detail: next ? `Jhumkas verified in velvet heirloom case on ${nowIso}` : 'Packing checkmark removed',
       }
     );
+    if (next && order.customerEmail) {
+      void triggerLifecycleEmail({
+        event: 'order_packed',
+        orderNumber: order.orderNumber,
+        recipientEmail: order.customerEmail,
+        customerName: order.customerName,
+        vars: buildOrderEmailVars(order),
+        isAdminCaller: true,
+        performedBy: user?.email || 'staff',
+      });
+    }
   };
 
   // Toggle Order Dispatched Checkbox (with AWB check guard!)
@@ -511,6 +534,21 @@ export function OrderManagementDashboard({
         awbNumber: order.awbNumber,
         courierName: order.courierName,
       });
+      if (order.customerEmail) {
+        void triggerLifecycleEmail({
+          event: 'order_dispatched',
+          orderNumber: order.orderNumber,
+          recipientEmail: order.customerEmail,
+          customerName: order.customerName,
+          vars: buildOrderEmailVars({
+            ...order,
+            status: nextStatus,
+            dispatchDate: todayFormatted,
+          }),
+          isAdminCaller: true,
+          performedBy: user?.email || 'staff',
+        });
+      }
     }
   };
 
@@ -544,6 +582,21 @@ export function OrderManagementDashboard({
         customerName: order.customerName,
         totalAmount: order.totalAmount,
       });
+      if (order.customerEmail) {
+        void triggerLifecycleEmail({
+          event: 'order_delivered',
+          orderNumber: order.orderNumber,
+          recipientEmail: order.customerEmail,
+          customerName: order.customerName,
+          vars: buildOrderEmailVars({
+            ...order,
+            status: nextStatus,
+            deliveryDate: todayFormatted,
+          }),
+          isAdminCaller: true,
+          performedBy: user?.email || 'staff',
+        });
+      }
     }
   };
 

@@ -183,6 +183,71 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "name", "role", "active"]
+    },
+    "EmailLog": {
+      "title": "EmailLog",
+      "description": "Idempotent automated customer email audit log tracking delivery status.",
+      "type": "object",
+      "properties": {
+        "eventId": { "type": "string", "maxLength": 120 },
+        "eventType": { "type": "string", "maxLength": 40 },
+        "orderNumber": { "type": "string", "maxLength": 24 },
+        "recipient": { "type": "string", "maxLength": 120 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["queued", "accepted", "delivered", "bounced", "failed", "skipped", "not_configured"] },
+        "provider": { "type": "string", "enum": ["resend", "smtp", "none"] },
+        "attempts": { "type": "number" },
+        "sentBy": { "type": "string", "maxLength": 120 },
+        "createdAtIso": { "type": "string" },
+        "updatedAtIso": { "type": "string" }
+      },
+      "required": ["eventId", "eventType", "recipient", "subject", "status", "provider", "attempts", "sentBy", "createdAtIso", "updatedAtIso"]
+    },
+    "EmailAutomationSettings": {
+      "title": "EmailAutomationSettings",
+      "description": "Master Admin configuration for automated email toggles, sender identity, and customizable templates.",
+      "type": "object",
+      "properties": {
+        "senderName": { "type": "string", "maxLength": 80 },
+        "replyToEmail": { "type": "string", "maxLength": 120 },
+        "supportPhone": { "type": "string", "maxLength": 32 },
+        "feedbackDelayDays": { "type": "number" },
+        "masterEnabled": { "type": "boolean" }
+      },
+      "required": ["senderName", "replyToEmail", "feedbackDelayDays", "masterEnabled"]
+    },
+    "CustomerFeedback": {
+      "title": "CustomerFeedback",
+      "description": "Post-delivery customer feedback awaiting explicit Master Admin moderation before any public review publishing.",
+      "type": "object",
+      "properties": {
+        "orderNumber": { "type": "string", "pattern": "^BC-[0-9]{6}$" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "overallRating": { "type": "number" },
+        "productQualityRating": { "type": "number" },
+        "packagingRating": { "type": "number" },
+        "deliveryRating": { "type": "number" },
+        "lovedMost": { "type": "string", "maxLength": 1000 },
+        "suggestions": { "type": "string", "maxLength": 1000 },
+        "photoUrl": { "type": "string", "maxLength": 400 },
+        "publishConsent": { "type": "boolean" },
+        "moderationStatus": { "type": "string", "enum": ["pending", "approved", "archived"] },
+        "createdAtIso": { "type": "string" }
+      },
+      "required": ["orderNumber", "customerName", "overallRating", "productQualityRating", "packagingRating", "deliveryRating", "publishConsent", "moderationStatus", "createdAtIso"]
+    },
+    "RegisteredUser": {
+      "title": "RegisteredUser",
+      "description": "Lightweight account sentinel ensuring the welcome email fires exactly once per account.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 120 },
+        "welcomeEmailSent": { "type": "boolean" },
+        "marketingOptOut": { "type": "boolean" }
+      },
+      "required": ["uid", "welcomeEmailSent"]
     }
   },
   "firestore": {
@@ -195,6 +260,10 @@
     "/coupons/{code}": { "schema": { "$ref": "#/entities/Coupon" }, "description": "Exact-code promo lookup, admin managed." },
     "/newsletterSubscribers/{subId}": { "schema": { "$ref": "#/entities/NewsletterSubscriber" }, "description": "Private list signups (admin read only)." },
     "/orderActivities/{actId}": { "schema": { "$ref": "#/entities/OrderActivity" }, "description": "Immutable order event history and staff accountability audit log." },
-    "/staff/{staffId}": { "schema": { "$ref": "#/entities/Staff" }, "description": "Operational staff role permissions." }
+    "/staff/{staffId}": { "schema": { "$ref": "#/entities/Staff" }, "description": "Operational staff role permissions." },
+    "/emailLogs/{eventId}": { "schema": { "$ref": "#/entities/EmailLog" }, "description": "Automated email communication audit logs." },
+    "/emailAutomationSettings/{settingId}": { "schema": { "$ref": "#/entities/EmailAutomationSettings" }, "description": "Master Admin email settings and templates." },
+    "/customerFeedback/{feedbackId}": { "schema": { "$ref": "#/entities/CustomerFeedback" }, "description": "Customer feedback submissions pending admin moderation." },
+    "/registeredUsers/{uid}": { "schema": { "$ref": "#/entities/RegisteredUser" }, "description": "Per-user welcome email sentinel & communication preferences." }
   }
 }

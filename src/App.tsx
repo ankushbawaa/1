@@ -58,6 +58,8 @@ import { SalePage } from './components/SalePage';
 import { TrackOrderPage } from './components/TrackOrderPage';
 import { AboutUsPage } from './components/AboutUsPage';
 import { PoliciesPage } from './components/PoliciesPage';
+import { FeedbackPage } from './components/FeedbackPage';
+import { sendWelcomeEmailOnce } from './lib/emailAutomation';
 import { ReviewsSection } from './components/ReviewsSection';
 import { AdminDrawerTab, OrdersAdminDrawer } from './components/OrdersAdminDrawer';
 import { NavDrawer, NavPageRoute } from './components/NavDrawer';
@@ -84,6 +86,7 @@ function loadStoredJson<T>(key: string, fallback: T): T {
 function resolvePageFromHash(hash: string): NavPageRoute {
   const clean = hash.replace(/^#/, '').toLowerCase();
   if (clean.startsWith('policies')) return 'policies';
+  if (clean.startsWith('feedback')) return 'feedback';
   if (clean.startsWith('product/')) return 'home';
   switch (clean) {
     case 'bestsellers':
@@ -227,6 +230,13 @@ function Storefront() {
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
+      if (currentUser?.uid && currentUser?.email) {
+        void sendWelcomeEmailOnce({
+          uid: currentUser.uid,
+          email: currentUser.email,
+          displayName: currentUser.displayName,
+        });
+      }
     });
     return unsubscribe;
   }, []);
@@ -740,6 +750,8 @@ function Storefront() {
             onSelectTab={openPolicyTab}
             onBackHome={() => navigateToPage('home')}
           />
+        ) : activePage === 'feedback' ? (
+          <FeedbackPage onBack={() => navigateToPage('home')} />
         ) : (
           <>
             {/* 1. Asymmetric High-Jewellery Editorial Hero */}

@@ -628,5 +628,88 @@ service cloud.firestore {
       allow get, list: if isVerifiedUser();
       allow create, update, delete: if isAdmin() && isValidId(staffId);
     }
+
+    // --- Automated Customer Email Logs (Admin full read/update; safe create for customer checkout/welcome triggers; never deleted) ---
+    match /emailLogs/{eventId} {
+      allow get, list: if isAdmin();
+      allow create: if (
+        isValidId(eventId) &&
+        incoming().keys().hasAll(['eventId', 'eventType', 'recipient', 'subject', 'status', 'provider', 'attempts', 'sentBy', 'createdAtIso', 'updatedAtIso']) &&
+        incoming().eventId is string && incoming().eventId.size() <= 120 &&
+        incoming().eventType in ['customer_welcome', 'order_confirmation', 'payment_confirmation', 'order_processing', 'order_packed', 'order_dispatched', 'out_for_delivery', 'order_delivered', 'feedback_followup', 'test_ping'] &&
+        incoming().recipient is string && incoming().recipient.size() <= 120 &&
+        incoming().subject is string && incoming().subject.size() <= 200 &&
+        incoming().status in ['queued', 'accepted', 'delivered', 'bounced', 'failed', 'skipped', 'not_configured'] &&
+        incoming().provider in ['resend', 'smtp', 'none'] &&
+        incoming().attempts is number && incoming().attempts >= 0 && incoming().attempts <= 10 &&
+        incoming().sentBy is string && incoming().sentBy.size() <= 120 &&
+        incoming().createdAtIso is string && incoming().createdAtIso.size() <= 40 &&
+        incoming().updatedAtIso is string && incoming().updatedAtIso.size() <= 40
+      );
+      allow update: if (
+        isAdmin() &&
+        incoming().eventId == resource.data.eventId &&
+        incoming().status in ['queued', 'accepted', 'delivered', 'bounced', 'failed', 'skipped', 'not_configured'] &&
+        incoming().provider in ['resend', 'smtp', 'none'] &&
+        incoming().attempts is number && incoming().attempts >= 0 && incoming().attempts <= 20
+      );
+      allow delete: if false;
+    }
+
+    // --- Email Automation Settings & Templates (Master Admin only) ---
+    match /emailAutomationSettings/{settingId} {
+      allow get, list: if isAdmin();
+      allow create, update: if (
+        isAdmin() &&
+        settingId == 'default' &&
+        incoming().senderName is string && incoming().senderName.size() >= 1 && incoming().senderName.size() <= 80 &&
+        incoming().replyToEmail is string && incoming().replyToEmail.size() <= 120 &&
+        incoming().feedbackDelayDays is number && incoming().feedbackDelayDays >= 1 && incoming().feedbackDelayDays <= 30 &&
+        incoming().masterEnabled is bool
+      );
+      allow delete: if false;
+    }
+
+    // --- Customer Post-Delivery Feedback (Public submit, always pending; Admin reads/moderates) ---
+    match /customerFeedback/{feedbackId} {
+      allow get, list: if isAdmin();
+      allow create: if (
+        isValidId(feedbackId) &&
+        incoming().keys().hasAll([
+          'orderNumber', 'customerName', 'overallRating', 'productQualityRating',
+          'packagingRating', 'deliveryRating', 'lovedMost', 'suggestions',
+          'publishConsent', 'moderationStatus', 'createdAtIso'
+        ]) &&
+        incoming().orderNumber is string && incoming().orderNumber.matches('^BC-[0-9]{6}$') &&
+        incoming().customerName is string && incoming().customerName.size() >= 2 && incoming().customerName.size() <= 80 &&
+        incoming().overallRating is number && incoming().overallRating >= 1 && incoming().overallRating <= 5 &&
+        incoming().productQualityRating is number && incoming().productQualityRating >= 1 && incoming().productQualityRating <= 5 &&
+        incoming().packagingRating is number && incoming().packagingRating >= 1 && incoming().packagingRating <= 5 &&
+        incoming().deliveryRating is number && incoming().deliveryRating >= 1 && incoming().deliveryRating <= 5 &&
+        incoming().lovedMost is string && incoming().lovedMost.size() <= 1000 &&
+        incoming().suggestions is string && incoming().suggestions.size() <= 1000 &&
+        (!('photoUrl' in incoming()) || (incoming().photoUrl is string && incoming().photoUrl.size() <= 400)) &&
+        incoming().publishConsent is bool &&
+        incoming().moderationStatus == 'pending' &&
+        incoming().createdAtIso is string && incoming().createdAtIso.size() <= 40 &&
+        incoming().createdAt == request.time
+      );
+      allow update, delete: if isAdmin() && isValidId(feedbackId);
+    }
+
+    // --- Registered User Welcome-Email Sentinel (Self read/create/update; admin read) ---
+    match /registeredUsers/{uid} {
+      allow get: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow list: if isAdmin();
+      allow create, update: if (
+        request.auth != null &&
+        request.auth.uid == uid &&
+        incoming().uid == uid &&
+        incoming().welcomeEmailSent is bool &&
+        (!('email' in incoming()) || (incoming().email is string && incoming().email.size() <= 120)) &&
+        (!('marketingOptOut' in incoming()) || incoming().marketingOptOut is bool)
+      );
+      allow delete: if false;
+    }
   }
 }

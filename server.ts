@@ -4,6 +4,13 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { Request, Response } from 'express';
 import nodemailer from 'nodemailer';
+import {
+  renderCustomerEmail,
+  SERVER_EMAIL_EVENTS,
+  type EmailTemplateOverride,
+  type EmailTemplateVars,
+  type ServerEmailEventKey,
+} from './serverEmailTemplates.ts';
 
 dotenv.config();
 
@@ -54,6 +61,111 @@ app.post(
     }
   }
 );
+
+// In-memory store of verified Resend webhook delivery updates (bounded FIFO)
+interface WebhookDeliveryUpdate {
+  messageId: string;
+  eventType: string;
+  status: 'accepted' | 'delivered' | 'bounced' | 'failed';
+  recipient: string;
+  timestampIso: string;
+  reason?: string;
+}
+const resendDeliveryUpdates = new Map<string, WebhookDeliveryUpdate>();
+
+// Capture raw body for Resend (Svix) webhook signature verification
+app.post(
+  '/api/webhooks/resend',
+  express.raw({ type: 'application/json', limit: '256kb' }),
+  (req: Request, res: Response) => {
+    const webhookSecret = (process.env.RESEND_WEBHOOK_SECRET || '').trim();
+    if (!webhookSecret) {
+      res.status(503).json({ received: false, error: 'RESEND_WEBHOOK_SECRET not configured.' });
+      return;
+    }
+
+    const rawBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+    const rawBody = rawBuf.toString('utf8');
+    const svixId = String(req.headers['svix-id'] || '').trim();
+    const svixTimestamp = String(req.headers['svix-timestamp'] || '').trim();
+    const svixSignature = String(req.headers['svix-signature'] || '').trim();
+
+    if (!svixId || !svixTimestamp || !svixSignature) {
+      res.status(400).json({ received: false, error: 'Missing Svix webhook headers.' });
+      return;
+    }
+
+    // Reject stale replays (>5 minutes)
+    const tsSec = Number(svixTimestamp);
+    if (!Number.isFinite(tsSec) || Math.abs(Date.now() / 1000 - tsSec) > 300) {
+      res.status(400).json({ received: false, error: 'Stale or invalid webhook timestamp.' });
+      return;
+    }
+
+    try {
+      const secretBase64 = webhookSecret.startsWith('whsec_')
+        ? webhookSecret.slice(6)
+        : webhookSecret;
+      const keyBytes = Buffer.from(secretBase64, 'base64');
+      const signedPayload = `${svixId}.${svixTimestamp}.${rawBody}`;
+      const expected = crypto.createHmac('sha256', keyBytes).update(signedPayload).digest('base64');
+      const expectedBuf = Buffer.from(expected, 'utf8');
+
+      const candidates = svixSignature
+        .split(' ')
+        .map((part) => part.trim())
+        .filter((part) => part.startsWith('v1,'))
+        .map((part) => part.slice(3));
+
+      const matched = candidates.some((cand) => {
+        const candBuf = Buffer.from(cand, 'utf8');
+        return candBuf.length === expectedBuf.length && crypto.timingSafeEqual(candBuf, expectedBuf);
+      });
+
+      if (!matched) {
+        res.status(400).json({ received: false, error: 'Webhook signature mismatch.' });
+        return;
+      }
+
+      const payload = JSON.parse(rawBody) as {
+        type?: string;
+        created_at?: string;
+        data?: { email_id?: string; to?: string[]; bounce?: { message?: string } };
+      };
+      const eventType = String(payload?.type || '');
+      const messageId = String(payload?.data?.email_id || '').trim();
+      const recipient = Array.isArray(payload?.data?.to) ? String(payload.data.to[0] || '') : '';
+
+      let status: WebhookDeliveryUpdate['status'] | null = null;
+      if (eventType === 'email.sent') status = 'accepted';
+      else if (eventType === 'email.delivered') status = 'delivered';
+      else if (eventType === 'email.bounced') status = 'bounced';
+      else if (eventType === 'email.delivery_delayed' || eventType === 'email.complained') status = 'failed';
+
+      if (messageId && status) {
+        if (resendDeliveryUpdates.size >= 500) {
+          const oldest = resendDeliveryUpdates.keys().next().value;
+          if (oldest) resendDeliveryUpdates.delete(oldest);
+        }
+        resendDeliveryUpdates.set(messageId, {
+          messageId,
+          eventType,
+          status,
+          recipient,
+          timestampIso: String(payload?.created_at || new Date().toISOString()),
+          reason: payload?.data?.bounce?.message
+            ? String(payload.data.bounce.message).slice(0, 180)
+            : undefined,
+        });
+      }
+
+      res.json({ received: true });
+    } catch {
+      res.status(400).json({ received: false, error: 'Invalid webhook payload.' });
+    }
+  }
+);
+
 
 // Dedicated bounded image upload endpoint (no blobs stored inside Firestore)
 const ALLOWED_UPLOAD_TYPES = new Map<string, { ext: string; magic: number[] }>([
@@ -289,9 +401,230 @@ function getSmtpConfig() {
   const port = Number(process.env.SMTP_PORT || 587);
   const user = (process.env.SMTP_USER || '').trim();
   const pass = (process.env.SMTP_PASS || '').trim();
-  const from = (process.env.SMTP_FROM || user).trim();
+  const from = (process.env.SMTP_FROM || process.env.EMAIL_FROM || user).trim();
   if (!host || !user || !pass || !from) return null;
   return { host, port, user, pass, from };
+}
+
+function getResendConfig() {
+  const apiKey = (process.env.RESEND_API_KEY || '').trim();
+  const from = (process.env.EMAIL_FROM || process.env.SMTP_FROM || '').trim();
+  if (!apiKey || !from) return null;
+  return { apiKey, from };
+}
+
+function getEmailSenderIdentity(overrides?: { senderName?: string; replyTo?: string }) {
+  const senderName = String(overrides?.senderName || process.env.EMAIL_SENDER_NAME || 'Bawa & Co.')
+    .replace(/[\r\n"<>]+/g, ' ')
+    .trim()
+    .slice(0, 80);
+  const resend = getResendConfig();
+  const smtp = getSmtpConfig();
+  const rawFrom = resend?.from || smtp?.from || (process.env.EMAIL_FROM || '').trim();
+  // Extract bare email if rawFrom is formatted like "Name <addr@domain>"
+  const angleMatch = rawFrom.match(/<([^>]+)>/);
+  const senderEmail = (angleMatch ? angleMatch[1] : rawFrom).trim();
+  const replyToCandidate = String(overrides?.replyTo || process.env.EMAIL_REPLY_TO || senderEmail).trim();
+  const replyTo = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyToCandidate) ? replyToCandidate : undefined;
+  const formattedFrom = senderEmail ? `${senderName} <${senderEmail}>` : '';
+  return {
+    provider: resend ? ('resend' as const) : smtp ? ('smtp' as const) : ('none' as const),
+    senderName,
+    senderEmail,
+    formattedFrom,
+    replyTo,
+    resend,
+    smtp,
+  };
+}
+
+interface EmailSendOutcome {
+  success: boolean;
+  status: 'accepted' | 'failed' | 'not_configured' | 'skipped';
+  provider: 'resend' | 'smtp' | 'none';
+  messageId?: string;
+  attempts: number;
+  detail: string;
+  deduplicated?: boolean;
+  timestampIso: string;
+}
+
+// Bounded in-memory idempotency cache for duplicate click/retry suppression
+const emailIdempotencyCache = new Map<string, EmailSendOutcome>();
+const emailRateLog = new Map<string, { count: number; resetAt: number }>();
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function sendTransactionalEmail(params: {
+  eventId?: string;
+  forceResend?: boolean;
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  senderName?: string;
+  replyTo?: string;
+  tags?: Array<{ name: string; value: string }>;
+}): Promise<EmailSendOutcome> {
+  const nowIso = new Date().toISOString();
+  const cleanTo = String(params.to || '').trim();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cleanTo)) {
+    return {
+      success: false,
+      status: 'skipped',
+      provider: 'none',
+      attempts: 0,
+      detail: 'Invalid or missing recipient email address.',
+      timestampIso: nowIso,
+    };
+  }
+
+  const eventId = String(params.eventId || '').trim().slice(0, 120);
+  if (eventId && !params.forceResend) {
+    const cached = emailIdempotencyCache.get(eventId);
+    if (cached && cached.status === 'accepted') {
+      return { ...cached, deduplicated: true };
+    }
+  }
+
+  const identity = getEmailSenderIdentity({
+    senderName: params.senderName,
+    replyTo: params.replyTo,
+  });
+
+  if (identity.provider === 'none' || !identity.formattedFrom) {
+    return {
+      success: false,
+      status: 'not_configured',
+      provider: 'none',
+      attempts: 0,
+      detail:
+        'Configure RESEND_API_KEY + EMAIL_FROM (or SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM) in server environment variables.',
+      timestampIso: nowIso,
+    };
+  }
+
+  const maxAttempts = 3;
+  let lastError = 'Email delivery failed.';
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      if (identity.provider === 'resend' && identity.resend) {
+        const resPayload: Record<string, unknown> = {
+          from: identity.formattedFrom,
+          to: [cleanTo],
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        };
+        if (identity.replyTo) resPayload.reply_to = identity.replyTo;
+        if (params.tags && params.tags.length > 0) {
+          resPayload.tags = params.tags
+            .slice(0, 5)
+            .map((t) => ({
+              name: t.name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40),
+              value: t.value.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80),
+            }));
+        }
+
+        const headers: Record<string, string> = {
+          Authorization: `Bearer ${identity.resend.apiKey}`,
+          'Content-Type': 'application/json',
+        };
+        if (eventId && !params.forceResend) {
+          headers['Idempotency-Key'] = eventId;
+        }
+
+        const upstream = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(resPayload),
+          signal: AbortSignal.timeout(10000),
+        });
+
+        const data = (await upstream.json().catch(() => ({}))) as {
+          id?: string;
+          message?: string;
+          name?: string;
+        };
+
+        if (upstream.ok && data?.id) {
+          const outcome: EmailSendOutcome = {
+            success: true,
+            status: 'accepted',
+            provider: 'resend',
+            messageId: String(data.id),
+            attempts: attempt,
+            detail: 'Accepted by Resend for delivery.',
+            timestampIso: new Date().toISOString(),
+          };
+          if (eventId) {
+            if (emailIdempotencyCache.size >= 1000) {
+              const firstKey = emailIdempotencyCache.keys().next().value;
+              if (firstKey) emailIdempotencyCache.delete(firstKey);
+            }
+            emailIdempotencyCache.set(eventId, outcome);
+          }
+          return outcome;
+        }
+
+        lastError = String(data?.message || data?.name || `Resend HTTP ${upstream.status}`).slice(0, 200);
+        // Do not retry 4xx client errors (except 429 rate limit)
+        if (upstream.status >= 400 && upstream.status < 500 && upstream.status !== 429) {
+          break;
+        }
+      } else if (identity.provider === 'smtp' && identity.smtp) {
+        const transporter = nodemailer.createTransport({
+          host: identity.smtp.host,
+          port: identity.smtp.port,
+          secure: identity.smtp.port === 465,
+          auth: { user: identity.smtp.user, pass: identity.smtp.pass },
+        });
+        const info = await transporter.sendMail({
+          from: identity.formattedFrom,
+          to: cleanTo,
+          replyTo: identity.replyTo,
+          subject: params.subject,
+          html: params.html,
+          text: params.text,
+        });
+        const outcome: EmailSendOutcome = {
+          success: true,
+          status: 'accepted',
+          provider: 'smtp',
+          messageId: String(info?.messageId || ''),
+          attempts: attempt,
+          detail: 'Accepted by SMTP server for delivery.',
+          timestampIso: new Date().toISOString(),
+        };
+        if (eventId) {
+          if (emailIdempotencyCache.size >= 1000) {
+            const firstKey = emailIdempotencyCache.keys().next().value;
+            if (firstKey) emailIdempotencyCache.delete(firstKey);
+          }
+          emailIdempotencyCache.set(eventId, outcome);
+        }
+        return outcome;
+      }
+    } catch (err) {
+      lastError = err instanceof Error ? err.message.slice(0, 200) : 'Network or email transport failure.';
+    }
+
+    if (attempt < maxAttempts) {
+      await sleepMs(attempt * 600);
+    }
+  }
+
+  return {
+    success: false,
+    status: 'failed',
+    provider: identity.provider,
+    attempts: maxAttempts,
+    detail: lastError,
+    timestampIso: new Date().toISOString(),
+  };
 }
 
 function getWhatsAppConfig() {
@@ -614,7 +947,7 @@ app.post('/api/notifications/dispatch', async (req: Request, res: Response) => {
     return;
   }
 
-  // --- Email Channel ---
+  // --- Email Channel (Upgraded to Luxury Branded Template + Resend/SMTP Transport) ---
   if (body.emailEnabled === false) {
     results.push({
       channel: 'email',
@@ -630,56 +963,90 @@ app.post('/api/notifications/dispatch', async (req: Request, res: Response) => {
       detail: 'No email address provided on order.',
     });
   } else {
-    const smtp = getSmtpConfig();
-    if (!smtp) {
+    const mapLegacyToTemplate: Record<string, ServerEmailEventKey> = {
+      order_placed: 'order_confirmation',
+      payment_received: 'payment_confirmation',
+      order_confirmed: 'order_processing',
+      order_dispatched: 'order_dispatched',
+      awb_generated: 'order_dispatched',
+      out_for_delivery: 'out_for_delivery',
+      order_delivered: 'order_delivered',
+    };
+    const mappedEvent = mapLegacyToTemplate[eventKey];
+    if (mappedEvent) {
+      const rendered = renderCustomerEmail(mappedEvent, {
+        customerName,
+        customerEmail,
+        orderNumber,
+        orderTotal: totalAmount > 0 ? totalAmount : undefined,
+        itemsSummary,
+        awbNumber,
+        courierName,
+        trackingUrl: safeTrackUrl || undefined,
+      });
+      const outcome = await sendTransactionalEmail({
+        eventId: `legacy_${eventKey}_${orderNumber}`,
+        to: customerEmail,
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+        tags: [
+          { name: 'event', value: mappedEvent },
+          { name: 'order', value: orderNumber },
+        ],
+      });
       results.push({
         channel: 'email',
         recipient: customerEmail,
-        status: 'not_configured',
-        detail: 'SMTP secrets (SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM) are not configured.',
+        status:
+          outcome.status === 'accepted'
+            ? 'sent'
+            : outcome.status === 'not_configured'
+              ? 'not_configured'
+              : outcome.status === 'skipped'
+                ? 'skipped'
+                : 'failed',
+        detail: outcome.detail,
       });
     } else {
-      try {
-        const transporter = nodemailer.createTransport({
-          host: smtp.host,
-          port: smtp.port,
-          secure: smtp.port === 465,
-          auth: { user: smtp.user, pass: smtp.pass },
-        });
-        const subjectTitle = EVENT_SUBJECTS[eventKey];
-        const html = `
-          <div style="font-family:Georgia,serif;background:#F8F6F1;padding:32px;color:#141311;">
-            <div style="max-width:560px;margin:0 auto;background:#FFFFFF;border:1px solid #DDD8CF;padding:32px;">
-              <p style="font-family:sans-serif;font-size:11px;letter-spacing:0.2em;text-transform:uppercase;color:#8A6D3B;margin:0 0 8px;">Bawa &amp; Co. · Maison Aurelle</p>
-              <h1 style="font-size:26px;font-weight:normal;margin:0 0 16px;">${escapeHtml(subjectTitle)} — ${escapeHtml(orderNumber)}</h1>
-              <p style="font-family:sans-serif;font-size:14px;color:#5A554E;line-height:1.6;">Dear ${escapeHtml(customerName)}, your order status is now <strong style="color:#141311;">${escapeHtml(statusLabel)}</strong>.</p>
-              ${itemsSummary ? `<p style="font-family:sans-serif;font-size:13px;color:#141311;border-top:1px solid #DDD8CF;padding-top:12px;"><strong>Items:</strong> ${escapeHtml(itemsSummary)}</p>` : ''}
-              ${totalAmount > 0 ? `<p style="font-family:sans-serif;font-size:13px;color:#141311;"><strong>Order Total:</strong> ₹${Math.round(totalAmount).toLocaleString('en-IN')}</p>` : ''}
-              ${awbNumber ? `<p style="font-family:sans-serif;font-size:13px;color:#141311;"><strong>AWB Tracking:</strong> ${escapeHtml(awbNumber)}${courierName ? ` (${escapeHtml(courierName)})` : ''}</p>` : ''}
-              ${safeTrackUrl ? `<p style="margin-top:24px;"><a href="${escapeHtml(safeTrackUrl)}" style="background:#141311;color:#F8F6F1;text-decoration:none;font-family:sans-serif;font-size:12px;letter-spacing:0.08em;text-transform:uppercase;padding:12px 22px;display:inline-block;">Track Your Order</a></p>` : ''}
-              <p style="font-family:sans-serif;font-size:11px;color:#767067;margin-top:28px;border-top:1px solid #DDD8CF;padding-top:12px;">Handcrafted Indian Jhumkas · Bawa &amp; Co.</p>
-            </div>
-          </div>`;
-        await transporter.sendMail({
-          from: smtp.from,
-          to: customerEmail,
+      const subjectTitle = EVENT_SUBJECTS[eventKey];
+      const rendered = renderCustomerEmail(
+        'order_confirmation',
+        {
+          customerName,
+          customerEmail,
+          orderNumber,
+          orderTotal: totalAmount > 0 ? totalAmount : undefined,
+          itemsSummary,
+          paymentStatus: statusLabel,
+          awbNumber,
+          courierName,
+          trackingUrl: safeTrackUrl || undefined,
+        },
+        {
           subject: `Bawa & Co. | ${subjectTitle} (${orderNumber})`,
-          html,
-        });
-        results.push({
-          channel: 'email',
-          recipient: customerEmail,
-          status: 'sent',
-          detail: `Email sent via SMTP (${subjectTitle}).`,
-        });
-      } catch (err) {
-        results.push({
-          channel: 'email',
-          recipient: customerEmail,
-          status: 'failed',
-          detail: err instanceof Error ? err.message.slice(0, 180) : 'SMTP delivery failed.',
-        });
-      }
+          bodyText: `Dear ${customerName},\n\nThis is an update regarding your Bawa & Co. order #${orderNumber}. Current status: ${statusLabel}.\n\nWith regards,\nTeam Bawa & Co.\nElegance in Every Detail.`,
+        }
+      );
+      const outcome = await sendTransactionalEmail({
+        to: customerEmail,
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+      });
+      results.push({
+        channel: 'email',
+        recipient: customerEmail,
+        status:
+          outcome.status === 'accepted'
+            ? 'sent'
+            : outcome.status === 'not_configured'
+              ? 'not_configured'
+              : outcome.status === 'skipped'
+                ? 'skipped'
+                : 'failed',
+        detail: outcome.detail,
+      });
     }
   }
 
@@ -1324,6 +1691,151 @@ app.post('/api/space/notify', async (req: Request, res: Response) => {
     const reason = err instanceof Error ? err.message.slice(0, 180) : 'Failed to reach Google Space webhook.';
     res.status(500).json({ success: false, reason });
   }
+});
+
+// ============================================================================
+// BAWA & CO. – Automated Customer Email Communication APIs
+// ============================================================================
+
+app.get('/api/email/status', (_req: Request, res: Response) => {
+  const identity = getEmailSenderIdentity();
+  res.json({
+    configured: identity.provider !== 'none',
+    provider: identity.provider,
+    senderName: identity.senderName,
+    senderEmail: identity.senderEmail || '',
+    replyTo: identity.replyTo || '',
+    resendWebhookConfigured: Boolean((process.env.RESEND_WEBHOOK_SECRET || '').trim()),
+    publicAppUrl: (process.env.PUBLIC_APP_URL || process.env.APP_URL || 'https://bawa.co').trim(),
+    recentWebhookUpdates: Array.from(resendDeliveryUpdates.values()).slice(-50),
+  });
+});
+
+app.post('/api/email/preview', (req: Request, res: Response) => {
+  const body = req.body as {
+    event?: string;
+    vars?: EmailTemplateVars;
+    override?: EmailTemplateOverride;
+  };
+  const eventKey = String(body?.event || '') as ServerEmailEventKey;
+  if (!SERVER_EMAIL_EVENTS.includes(eventKey)) {
+    res.status(400).json({ error: 'Invalid email event type.' });
+    return;
+  }
+  const rendered = renderCustomerEmail(eventKey, body?.vars || {}, body?.override);
+  res.json(rendered);
+});
+
+app.post('/api/email/send', async (req: Request, res: Response) => {
+  const ip = req.ip || 'local';
+  if (!checkRateLimit(emailRateLog, ip, 40)) {
+    res.status(429).json({
+      success: false,
+      status: 'failed',
+      detail: 'Email rate limit exceeded. Please wait a minute and retry.',
+    });
+    return;
+  }
+
+  const body = req.body as {
+    event?: string;
+    eventId?: string;
+    to?: string;
+    forceResend?: boolean;
+    senderName?: string;
+    replyTo?: string;
+    vars?: EmailTemplateVars;
+    override?: EmailTemplateOverride;
+  };
+
+  const eventKey = String(body?.event || '') as ServerEmailEventKey;
+  if (!SERVER_EMAIL_EVENTS.includes(eventKey)) {
+    res.status(400).json({
+      success: false,
+      status: 'failed',
+      detail: 'Unsupported email event key.',
+    });
+    return;
+  }
+
+  const to = String(body?.to || body?.vars?.customerEmail || '').trim().slice(0, 120);
+  if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) {
+    res.status(400).json({
+      success: false,
+      status: 'skipped',
+      detail: 'A valid recipient email address is required.',
+    });
+    return;
+  }
+
+  const orderNumber = String(body?.vars?.orderNumber || '').trim().slice(0, 32);
+  if (
+    (eventKey === 'order_confirmation' ||
+      eventKey === 'payment_confirmation' ||
+      eventKey === 'order_processing' ||
+      eventKey === 'order_packed' ||
+      eventKey === 'order_dispatched' ||
+      eventKey === 'out_for_delivery' ||
+      eventKey === 'order_delivered' ||
+      eventKey === 'feedback_followup') &&
+    !/^BC-[0-9]{6}$/.test(orderNumber)
+  ) {
+    res.status(400).json({
+      success: false,
+      status: 'failed',
+      detail: 'A valid Order ID (BC-XXXXXX) is required for order lifecycle emails.',
+    });
+    return;
+  }
+
+  // Enforce: payment_confirmation must not claim success without payment ref / paid marker
+  if (eventKey === 'payment_confirmation') {
+    const statusNorm = String(body?.vars?.paymentStatus || '').toLowerCase();
+    const hasPaidSignal =
+      statusNorm.includes('paid') || statusNorm.includes('verified') || statusNorm.includes('received');
+    if (!hasPaidSignal) {
+      res.status(400).json({
+        success: false,
+        status: 'skipped',
+        detail: 'Payment confirmation email blocked: payment is not marked as verified/paid.',
+      });
+      return;
+    }
+  }
+
+  const rendered = renderCustomerEmail(
+    eventKey,
+    {
+      ...body?.vars,
+      customerEmail: to,
+      supportEmail: body?.replyTo || body?.vars?.supportEmail,
+    },
+    body?.override
+  );
+
+  const eventId = String(body?.eventId || '').trim().slice(0, 120);
+  const outcome = await sendTransactionalEmail({
+    eventId,
+    forceResend: Boolean(body?.forceResend),
+    to,
+    subject: rendered.subject,
+    html: rendered.html,
+    text: rendered.text,
+    senderName: body?.senderName,
+    replyTo: body?.replyTo,
+    tags: [
+      { name: 'event', value: eventKey },
+      ...(orderNumber ? [{ name: 'order', value: orderNumber }] : []),
+    ],
+  });
+
+  res.json({
+    ...outcome,
+    eventId,
+    event: eventKey,
+    recipient: to,
+    subject: rendered.subject,
+  });
 });
 
 async function startServer() {

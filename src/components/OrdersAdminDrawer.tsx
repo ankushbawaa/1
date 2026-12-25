@@ -56,7 +56,9 @@ import {
 } from '../types';
 import { CatalogManager } from './CatalogManager';
 import { OrderManagementDashboard } from './OrderManagementDashboard';
+import { CustomerCommunicationCentre } from './CustomerCommunicationCentre';
 import { WorkspaceManager } from './WorkspaceManager';
+import { buildOrderEmailVars, triggerLifecycleEmail } from '../lib/emailAutomation';
 
 interface SubscriberRow {
   id: string;
@@ -76,6 +78,7 @@ interface IntegrationStatus {
 
 export type AdminDrawerTab =
   | 'oms'
+  | 'communications'
   | 'orders'
   | 'invoices'
   | 'catalog'
@@ -594,6 +597,35 @@ export function OrdersAdminDrawer({
           settings: cfg,
         });
       }
+
+      if (order.customerEmail) {
+        const nextOrderObj: OrderRecord = { ...order, status: nextStatus };
+        const emailEvent =
+          nextStatus === 'payment_verified'
+            ? 'payment_confirmation'
+            : nextStatus === 'dispatched'
+              ? 'order_dispatched'
+              : nextStatus === 'out_for_delivery'
+                ? 'out_for_delivery'
+                : nextStatus === 'delivered'
+                  ? 'order_delivered'
+                  : null;
+        if (emailEvent) {
+          void triggerLifecycleEmail({
+            event: emailEvent,
+            orderNumber: order.orderNumber,
+            recipientEmail: order.customerEmail,
+            customerName: order.customerName,
+            vars: buildOrderEmailVars({
+              ...nextOrderObj,
+              paymentStatus:
+                nextStatus === 'payment_verified' ? 'paid' : nextOrderObj.paymentStatus,
+            }),
+            isAdminCaller: true,
+            performedBy: user?.email || 'master_admin',
+          });
+        }
+      }
     } catch (err) {
       setErrorMsg('Could not update order status.');
       handleFirestoreError(err, OperationType.UPDATE, `orders/${order.id}`);
@@ -1022,7 +1054,9 @@ export function OrdersAdminDrawer({
     >
       <div
         className={`w-full ${
-          activeTab === 'oms' && isAdmin ? 'max-w-[96vw] xl:max-w-[1440px]' : 'max-w-3xl'
+          (activeTab === 'oms' || activeTab === 'communications') && isAdmin
+            ? 'max-w-[96vw] xl:max-w-[1440px]'
+            : 'max-w-3xl'
         } h-full bg-[#F8F6F1] border-l border-[#DDD8CF] flex flex-col transition-[max-width] duration-200`}
         onClick={(e) => e.stopPropagation()}
       >
@@ -1082,6 +1116,7 @@ export function OrdersAdminDrawer({
                 {(
                   [
                     { id: 'oms', label: 'Order Management' },
+                    { id: 'communications', label: 'Email Centre' },
                     { id: 'orders', label: `Orders (${orders.length})` },
                     { id: 'invoices', label: 'GST & Invoices' },
                     { id: 'catalog', label: `Products (${products.length})` },
@@ -1117,6 +1152,11 @@ export function OrdersAdminDrawer({
                     setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)))
                   }
                   onRefreshOrders={() => setRefreshTick((n) => n + 1)}
+                />
+              ) : activeTab === 'communications' && isAdmin ? (
+                <CustomerCommunicationCentre
+                  orders={orders}
+                  adminEmail={user?.email || 'master_admin'}
                 />
               ) : activeTab === 'catalog' && isAdmin ? (
                 <CatalogManager

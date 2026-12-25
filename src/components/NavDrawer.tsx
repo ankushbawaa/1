@@ -35,7 +35,8 @@ export type NavPageRoute =
   | 'track-order'
   | 'about'
   | 'order'
-  | 'policies';
+  | 'policies'
+  | 'feedback';
 
 interface NavDrawerProps {
   open: boolean;
@@ -325,6 +326,24 @@ export function NavDrawer({
               <p className="px-4 text-[11px] uppercase tracking-[0.16em] text-[#8A6D3B] mb-1">
                 Owner Controls
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenOrdersTab('communications');
+                }}
+                className="w-full text-left px-4 py-2.5 flex items-start gap-3.5 text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+              >
+                <Mail className="w-4 h-4 mt-0.5 text-[#8A6D3B] shrink-0" />
+                <div>
+                  <span className="block text-sm font-medium">
+                    Customer Email Centre
+                  </span>
+                  <span className="block text-xs text-[#5A554E]">
+                    Automated emails, feedback inbox &amp; templates
+                  </span>
+                </div>
+              </button>
               <button
                 type="button"
                 onClick={() => {

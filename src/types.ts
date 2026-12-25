@@ -688,3 +688,303 @@ export function getSavingsPercent(product: Product): number {
   if (!product.compareAtPrice || product.compareAtPrice <= product.price) return 0;
   return Math.round(((product.compareAtPrice - product.price) / product.compareAtPrice) * 100);
 }
+
+// ============================================================================
+// Automated Customer Email Communication & Feedback Types
+// ============================================================================
+
+export type EmailEventKey =
+  | 'customer_welcome'
+  | 'order_confirmation'
+  | 'payment_confirmation'
+  | 'order_processing'
+  | 'order_packed'
+  | 'order_dispatched'
+  | 'out_for_delivery'
+  | 'order_delivered'
+  | 'feedback_followup';
+
+export type EmailDeliveryStatus =
+  | 'queued'
+  | 'accepted'
+  | 'delivered'
+  | 'bounced'
+  | 'failed'
+  | 'skipped'
+  | 'not_configured';
+
+export interface EmailLogRecord {
+  id: string;
+  eventId: string;
+  eventType: EmailEventKey | 'test_ping';
+  orderNumber: string;
+  recipient: string;
+  customerName: string;
+  subject: string;
+  status: EmailDeliveryStatus;
+  provider: 'resend' | 'smtp' | 'none';
+  providerMessageId?: string;
+  attempts: number;
+  errorReason?: string;
+  sentBy: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface EmailTemplateConfig {
+  enabled: boolean;
+  subject: string;
+  bodyText: string;
+  ctaLabel?: string;
+}
+
+export interface EmailAutomationSettings {
+  senderName: string;
+  replyToEmail: string;
+  supportPhone: string;
+  feedbackDelayDays: number;
+  feedbackBaseUrl: string;
+  websiteUrl: string;
+  masterEnabled: boolean;
+  templates: Record<EmailEventKey, EmailTemplateConfig>;
+  updatedAt?: Timestamp | null;
+  updatedBy?: string;
+}
+
+export const EMAIL_EVENT_LABELS: Record<EmailEventKey, { title: string; stageOrder: number; description: string }> = {
+  customer_welcome: {
+    title: 'Registration Welcome',
+    stageOrder: 1,
+    description: 'Sent once when a new customer creates an account.',
+  },
+  order_confirmation: {
+    title: 'Order Confirmation',
+    stageOrder: 2,
+    description: 'Sent after an order is successfully saved in the database.',
+  },
+  payment_confirmation: {
+    title: 'Payment Confirmation',
+    stageOrder: 3,
+    description: 'Sent strictly after payment is confirmed/verified as paid.',
+  },
+  order_processing: {
+    title: 'Order Processing',
+    stageOrder: 4,
+    description: 'Sent when the order enters artisan preparation.',
+  },
+  order_packed: {
+    title: 'Order Packed',
+    stageOrder: 5,
+    description: 'Sent when quality check and signature packing are completed.',
+  },
+  order_dispatched: {
+    title: 'Order Dispatched',
+    stageOrder: 6,
+    description: 'Sent with courier partner, AWB number, and tracking link.',
+  },
+  out_for_delivery: {
+    title: 'Out for Delivery',
+    stageOrder: 7,
+    description: 'Sent when the parcel is confirmed out for delivery.',
+  },
+  order_delivered: {
+    title: 'Order Delivered',
+    stageOrder: 8,
+    description: 'Sent upon confirmed delivery with a link to share feedback.',
+  },
+  feedback_followup: {
+    title: 'Feedback Follow-Up (3-Day)',
+    stageOrder: 9,
+    description: 'Optional follow-up sent once after delivery if no feedback or complaint exists.',
+  },
+};
+
+export const DEFAULT_EMAIL_AUTOMATION_SETTINGS: EmailAutomationSettings = {
+  senderName: 'Bawa & Co.',
+  replyToEmail: 'care@bawa.co',
+  supportPhone: '+91 7696667410',
+  feedbackDelayDays: 3,
+  feedbackBaseUrl: '',
+  websiteUrl: '',
+  masterEnabled: true,
+  templates: {
+    customer_welcome: {
+      enabled: true,
+      subject: 'Welcome to the World of Bawa & Co.!',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'A warm welcome to Bawa & Co. – Maison Aurelle!',
+        '',
+        "We're delighted to have you become a part of our growing family.",
+        '',
+        'At Bawa & Co., we believe that every piece of jewellery carries a story, a feeling and a touch of timeless elegance.',
+        '',
+        'We look forward to being a part of your special moments.',
+        '',
+        'Discover our collections and find something that speaks to your style.',
+        '',
+        'With love,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'Explore Collection',
+    },
+    order_confirmation: {
+      enabled: true,
+      subject: 'Your Order Is Confirmed! – Bawa & Co. #{{orderNumber}}',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Thank you for choosing Bawa & Co.!',
+        '',
+        "We're pleased to inform you that your order has been successfully placed and recorded with our atelier.",
+        '',
+        'We will share updates as your jewellery is carefully inspected, gift-wrapped, and prepared for dispatch.',
+        '',
+        'With warmth,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'Track Your Order',
+    },
+    payment_confirmation: {
+      enabled: true,
+      subject: 'Payment Received Successfully – Bawa & Co.',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'We have safely received and verified your payment for order #{{orderNumber}}.',
+        '',
+        'Your handcrafted pieces are now cleared for preparation at the Bawa & Co. – Maison Aurelle atelier.',
+        '',
+        'Thank you for your trust and patronage.',
+        '',
+        'With gratitude,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'View Invoice / Account',
+    },
+    order_processing: {
+      enabled: true,
+      subject: 'Your Bawa & Co. Jewellery Is Being Prepared!',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Our artisans and quality team have started preparing your order #{{orderNumber}}.',
+        '',
+        'Each piece is inspected closely for finish, setting, clasp integrity, and polish before entering our signature Maison Aurelle packaging.',
+        '',
+        'We will notify you again once your parcel is beautifully packed.',
+        '',
+        'With care,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'View Order Status',
+    },
+    order_packed: {
+      enabled: true,
+      subject: 'Your Bawa & Co. Parcel Is Beautifully Packed!',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Your Bawa & Co. order #{{orderNumber}} has passed our final quality check and is now safely nestled in our signature protective packaging.',
+        '',
+        'It is awaiting handover to our courier partner and will be on its way shortly.',
+        '',
+        'With warmth,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'Track Order Status',
+    },
+    order_dispatched: {
+      enabled: true,
+      subject: 'Your Bawa & Co. Order Is On Its Way!',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Wonderful news — your Bawa & Co. order #{{orderNumber}} has been dispatched from our atelier and handed over to our courier partner.',
+        '',
+        'You can follow your parcel journey directly using the tracking button below.',
+        '',
+        'With excitement,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'Track Your Parcel',
+    },
+    out_for_delivery: {
+      enabled: true,
+      subject: 'Your Bawa & Co. Parcel Is Almost There!',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Your handcrafted Bawa & Co. order #{{orderNumber}} is confirmed out for delivery.',
+        '',
+        'Please keep your phone reachable so our courier partner can hand your parcel to you safely.',
+        '',
+        'With love,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'Live Tracking',
+    },
+    order_delivered: {
+      enabled: true,
+      subject: 'Delivered with Love! Thank You for Choosing Bawa & Co.',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Your Bawa & Co. order #{{orderNumber}} has been delivered!',
+        '',
+        'We hope your jewellery brings radiance, joy, and timeless grace to your special moments.',
+        '',
+        'If you have a moment, we would be honoured to hear about your experience with the piece, packaging, and delivery.',
+        '',
+        'With love,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'SHARE YOUR EXPERIENCE',
+    },
+    feedback_followup: {
+      enabled: true,
+      subject: 'We Would Love to Hear From You – Bawa & Co. #{{orderNumber}}',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'A few days ago, your Bawa & Co. order #{{orderNumber}} arrived at your doorstep.',
+        '',
+        'Every impression matters to us. If you have a minute, please share your thoughts on the craftsmanship, packaging, and delivery so we can continue perfecting the Maison Aurelle experience.',
+        '',
+        'With gratitude,',
+        'Team Bawa & Co.',
+        'Elegance in Every Detail.',
+      ].join('\n'),
+      ctaLabel: 'Share Your Feedback',
+    },
+  },
+};
+
+export interface CustomerFeedbackRecord {
+  id: string;
+  orderNumber: string;
+  customerName: string;
+  overallRating: number;
+  productQualityRating: number;
+  packagingRating: number;
+  deliveryRating: number;
+  lovedMost: string;
+  suggestions: string;
+  photoUrl?: string;
+  publishConsent: boolean;
+  moderationStatus: 'pending' | 'approved' | 'archived';
+  publishedReviewId?: string;
+  createdAtIso: string;
+  createdAt?: Timestamp | null;
+}
+
