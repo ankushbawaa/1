@@ -456,6 +456,7 @@ function getRazorpayCreds(): { keyId: string; keySecret: string } | null {
   const keyId = (process.env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = (process.env.RAZORPAY_KEY_SECRET || '').trim();
   if (!keyId || !keySecret) return null;
+  if (!/^rzp_(test|live)_[A-Za-z0-9]+$/.test(keyId)) return null;
   return { keyId, keySecret };
 }
 
@@ -780,7 +781,18 @@ app.post('/api/payments/razorpay/create-order', async (req: Request, res: Respon
     if (!rzResponse.ok) {
       const text = await rzResponse.text();
       console.error('Razorpay order creation failed:', rzResponse.status, text);
-      res.status(502).json({ error: 'Unable to initialize payment with Razorpay.' });
+      let reason = 'Unable to initialize payment with Razorpay.';
+      try {
+        const parsed = JSON.parse(text) as { error?: { description?: string; code?: string } };
+        const desc = parsed?.error?.description;
+        const code = parsed?.error?.code;
+        if (desc && typeof desc === 'string') {
+          reason = `${desc}${code ? ` (${code})` : ''}`;
+        }
+      } catch {
+        // Keep generic message if upstream body is not JSON
+      }
+      res.status(502).json({ error: reason, upstreamStatus: rzResponse.status });
       return;
     }
 
