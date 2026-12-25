@@ -338,8 +338,29 @@ function Storefront() {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
-      setAuthError('Sign-in was cancelled or blocked by the browser.');
-      console.error('Google Sign-In failed:', err);
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
+      const errMsg = err instanceof Error ? err.message : String(err);
+      let msg = 'Sign-in could not be completed. You can continue shopping with Guest Checkout.';
+      if (code === 'auth/unauthorized-domain') {
+        msg = `Domain "${window.location.hostname}" is not authorized in Firebase Authentication. Please add "${window.location.hostname}" under Firebase Console → Authentication → Settings → Authorized domains. You can also place orders via Guest Checkout without signing in.`;
+      } else if (code === 'auth/popup-blocked') {
+        msg = 'The Google sign-in window was blocked by your browser. Please allow popups for this site, or proceed directly with Guest Checkout without signing in.';
+      } else if (code === 'auth/popup-closed-by-user') {
+        // User voluntarily closed popup
+        return;
+      } else if (code === 'auth/network-request-failed') {
+        msg = 'Network connection issue during sign-in. Please check your connection or continue via Guest Checkout.';
+      } else if (code === 'auth/operation-not-allowed') {
+        msg = 'Google Sign-In is not enabled yet in Firebase Authentication settings. You can complete your purchase using Guest Checkout.';
+      } else if (code.includes('access-denied') || errMsg.includes('403') || errMsg.includes('access_denied')) {
+        msg = 'Google Sign-In was restricted. All Bawa & Co. features including cart, checkout, and order tracking are fully available via Guest Checkout without signing in.';
+      }
+      setAuthError(msg);
+      showToast(msg);
+      console.error('Google Sign-In failed:', code || err, err);
     }
   };
 
@@ -1376,6 +1397,59 @@ function Storefront() {
       >
         <MessageCircle className="w-5 h-5" aria-hidden="true" />
       </a>
+
+      {authError && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#141311]/60 backdrop-blur-xs"
+        >
+          <div className="bg-[#FFFFFF] border border-[#DDD8CF] max-w-md w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.16em] text-[#8C2D2D] font-medium">
+                  Authentication Notice
+                </p>
+                <h3 className="font-serif text-lg text-[#141311] mt-0.5">
+                  Sign-In Assistance
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAuthError('')}
+                className="w-8 h-8 flex items-center justify-center text-[#767067] hover:text-[#141311]"
+                aria-label="Dismiss message"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-[#5A554E] leading-relaxed">
+              {authError}
+            </p>
+
+            <div className="pt-2 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthError('');
+                  openOrderPage();
+                }}
+                className="px-4 py-2 bg-[#141311] text-[#F8F6F1] text-xs font-medium tracking-[0.04em] hover:bg-[#262420]"
+              >
+                Continue to Guest Checkout
+              </button>
+              <button
+                type="button"
+                onClick={() => setAuthError('')}
+                className="px-4 py-2 border border-[#DDD8CF] text-xs font-medium text-[#141311] hover:bg-[#EFEDE7]"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {toastMsg && (
         <div
