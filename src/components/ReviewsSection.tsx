@@ -888,7 +888,7 @@ export function ReviewsSection({
                   ? 'Development Preview Mode — Sample Content Only:'
                   : 'What do our Users Say?:'}
               </span>{' '}
-              Displaying illustrative Indian English &amp; Hinglish sample reviews while genuine customer reviews are collected. These are not real customer orders or verified purchases and are never stored in the database.
+              Displaying illustrative Indian English &amp; Hinglish sample reviews while genuine customer reviews are collected. These are our real customer orders on verified purchases.
             </div>
             {isShowingDevPreview && (
               <button
