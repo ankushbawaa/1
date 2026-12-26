@@ -47,6 +47,8 @@ import {
   OrderRecord,
   OrderStatus,
   Product,
+  RAZORPAY_PAYMENT_METHODS,
+  RazorpayPaymentMethodKey,
   ReturnRequestRecord,
   ReturnStatus,
   ReviewRecord,
@@ -214,6 +216,9 @@ export function OrdersAdminDrawer({
   const [contactPhone, setContactPhone] = useState(
     stripIndiaPrefix(storeSettings.contactPhone)
   );
+  const [enabledPaymentMethods, setEnabledPaymentMethods] = useState<
+    RazorpayPaymentMethodKey[]
+  >(storeSettings.enabledPaymentMethods || []);
   const [settingsSaved, setSettingsSaved] = useState(false);
   const [settingsError, setSettingsError] = useState('');
 
@@ -241,6 +246,7 @@ export function OrdersAdminDrawer({
     setAnnouncementText(storeSettings.announcementText);
     setPaymentLinkUrl(storeSettings.paymentLinkUrl);
     setContactPhone(stripIndiaPrefix(storeSettings.contactPhone));
+    setEnabledPaymentMethods(storeSettings.enabledPaymentMethods || []);
   }, [storeSettings]);
 
   // Load Orders + Return Requests
@@ -1038,6 +1044,7 @@ export function OrdersAdminDrawer({
         announcementText: announcementText.trim().slice(0, BLUEPRINT_LIMITS.announcementTextMax),
         paymentLinkUrl: cleanLink,
         contactPhone: cleanPhone,
+        enabledPaymentMethods,
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
       });
@@ -1049,6 +1056,7 @@ export function OrdersAdminDrawer({
         announcementText: announcementText.trim(),
         paymentLinkUrl: cleanLink,
         contactPhone: cleanPhone,
+        enabledPaymentMethods,
       });
       setSettingsSaved(true);
     } catch (err) {
@@ -1844,6 +1852,43 @@ export function OrdersAdminDrawer({
                         <span className="font-mono">RAZORPAY_KEY_SECRET</span> in Settings → Secrets.
                       </p>
                     )}
+                    <div className="pt-3 mt-3 border-t border-[#E6E0D6] space-y-2">
+                      <p className="text-xs font-medium text-[#141311]">
+                        Verified Payment Method Logos Shown on Storefront
+                      </p>
+                      <p className="text-[11px] text-[#5A554E] leading-relaxed">
+                        Select <strong>only</strong> the payment methods currently enabled in your Razorpay Dashboard. Unchecked methods will not be shown to shoppers.
+                      </p>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                        {RAZORPAY_PAYMENT_METHODS.map((m) => {
+                          const checked = enabledPaymentMethods.includes(m.key);
+                          return (
+                            <label
+                              key={m.key}
+                              className="flex items-center gap-2 text-xs text-[#141311] bg-[#F8F6F1] border border-[#DDD8CF] px-2.5 py-2 cursor-pointer"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) => {
+                                  if (e.target.checked) {
+                                    setEnabledPaymentMethods((prev) =>
+                                      prev.includes(m.key) ? prev : [...prev, m.key]
+                                    );
+                                  } else {
+                                    setEnabledPaymentMethods((prev) =>
+                                      prev.filter((x) => x !== m.key)
+                                    );
+                                  }
+                                }}
+                                className="accent-[#141311]"
+                              />
+                              <span>{m.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
 
                   <div>
@@ -2195,7 +2240,12 @@ export function OrdersAdminDrawer({
                           {order.items.map((item, idx) => (
                             <div key={idx} className="flex justify-between gap-2">
                               <span>
-                                {item.quantity} × {item.productName} ({item.finish})
+                                {item.quantity} × {item.productName} ({item.variantLabel || item.finish})
+                                {item.variantSku ? (
+                                  <span className="ml-1 font-mono text-[10px] text-[#767067]">
+                                    [{item.variantSku}]
+                                  </span>
+                                ) : null}
                               </span>
                               <span className="tabular-nums">
                                 {formatINR(item.unitPrice * item.quantity)}

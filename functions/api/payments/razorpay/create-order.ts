@@ -7,12 +7,14 @@ import {
   readJsonLimited,
   type CloudflarePagesFunction,
 } from './_shared';
+import { validateOrderForRazorpay } from './_validateOrder';
 
 const RECEIPT_RE = /^BC-[0-9]{6}$/;
 
 /**
  * POST /api/payments/razorpay/create-order
- * Creates a server-side Razorpay order using fetch + HTTP Basic Auth.
+ * Validates variant IDs, stock, authoritative prices, and coupons server-side
+ * before creating a Razorpay order via fetch + HTTP Basic Auth.
  */
 export const onRequestPost: CloudflarePagesFunction = async ({ request, env }) => {
   if (!checkRateLimit('rzp_create', getClientKey(request), 30)) {
@@ -33,20 +35,46 @@ export const onRequestPost: CloudflarePagesFunction = async ({ request, env }) =
   const bodyResult = await readJsonLimited<{
     amountInr?: unknown;
     receipt?: unknown;
-  }>(request, 16 * 1024);
+    giftPack?: unknown;
+    items?: unknown;
+    coupon?: { code?: unknown } | null;
+    customerUid?: unknown;
+    customerEmail?: unknown;
+    customerPhone?: unknown;
+  }>(request, 24 * 1024);
   if (!bodyResult.ok) {
     return jsonResponse({ error: bodyResult.error }, bodyResult.status);
   }
 
-  const amountInr = Number(bodyResult.data.amountInr);
   const receipt =
     typeof bodyResult.data.receipt === 'string' ? bodyResult.data.receipt.trim() : '';
-
-  if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 505000) {
-    return jsonResponse({ error: 'Invalid order amount.' }, 400);
-  }
   if (!RECEIPT_RE.test(receipt)) {
     return jsonResponse({ error: 'Invalid order receipt format.' }, 400);
+  }
+
+  const validation = await validateOrderForRazorpay({
+    items: bodyResult.data.items,
+    giftPack: bodyResult.data.giftPack,
+    couponCode:
+      bodyResult.data.coupon && typeof bodyResult.data.coupon.code === 'string'
+        ? bodyResult.data.coupon.code
+        : '',
+    clientAmountInr: bodyResult.data.amountInr,
+    customerUid:
+      typeof bodyResult.data.customerUid === 'string' ? bodyResult.data.customerUid : '',
+    customerEmail:
+      typeof bodyResult.data.customerEmail === 'string' ? bodyResult.data.customerEmail : '',
+    customerPhone:
+      typeof bodyResult.data.customerPhone === 'string' ? bodyResult.data.customerPhone : '',
+  });
+
+  if (!validation.ok) {
+    return jsonResponse({ error: validation.error }, validation.status);
+  }
+
+  const amountInr = validation.authoritativeAmountInr;
+  if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 505000) {
+    return jsonResponse({ error: 'Invalid order amount.' }, 400);
   }
 
   const amountPaise = Math.round(amountInr * 100);
@@ -65,6 +93,7 @@ export const onRequestPost: CloudflarePagesFunction = async ({ request, env }) =
         notes: {
           merchant: 'Bawa & Co. Maison Aurelle',
           orderNumber: receipt,
+          itemCount: String(validation.validatedItems.length),
         },
       }),
     });

@@ -2,43 +2,81 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  ChevronDown,
   Heart,
   MessageCircle,
   Minus,
   Plus,
   RotateCcw,
+  Ruler,
   Share2,
-  ShieldCheck,
+  Star,
   Truck,
   X,
   ZoomIn,
 } from 'lucide-react';
+import { collection, getDocs, query, where } from 'firebase/firestore';
+import { db } from '../lib/firebase';
 import { buildWhatsAppUrl } from '../data/products';
 import { findBuiltinByPin } from '../data/indiaLocations';
 import {
   FREE_SHIPPING_THRESHOLD,
   GIFT_PACK_FEE,
   IMAGE_TYPE_LABELS,
+  PolicyTab,
   Product,
+  RazorpayPaymentMethodKey,
+  ReviewRecord,
   STANDARD_SHIPPING_FEE,
   formatINR,
   getProductGalleryMeta,
-  getSavingsPercent,
   isProductTryOnEligible,
 } from '../types';
+import {
+  getInitialSelectedAttributes,
+  getOptionValueStatus,
+  hasSizeGuideContent,
+  resolveProductVariantState,
+} from '../lib/variants';
 import { ResilientImage } from './ResilientImage';
+import { PaymentTrustStrip } from './PaymentTrustStrip';
+import { PaymentMethodsBanner } from './PaymentMethodsBanner';
+import { SizeGuideModal } from './SizeGuideModal';
+import { TrustConversionStrip } from './TrustConversionStrip';
+
+export interface VariantAddPayload {
+  variantId?: string;
+  variantSku?: string;
+  variantLabel?: string;
+  selectedAttributes?: Record<string, string>;
+  unitPrice?: number;
+  image?: string;
+  stockQty?: number;
+}
 
 interface ProductDetailModalProps {
   product: Product | null;
   allProducts?: Product[];
   recentlyViewedIds?: string[];
   contactPhone: string;
+  enabledPaymentMethods?: RazorpayPaymentMethodKey[];
   wishlisted: boolean;
   onToggleWishlist: (productId: string) => void;
   onSelectProduct?: (product: Product) => void;
+  onOpenPolicy?: (tab: PolicyTab) => void;
   onClose: () => void;
-  onAddToBag: (product: Product, finish: string, quantity: number) => void;
-  onBookNow: (product: Product, finish: string, quantity: number) => void;
+  onAddToBag: (
+    product: Product,
+    finish: string,
+    quantity: number,
+    variantInfo?: VariantAddPayload
+  ) => void;
+  onBookNow: (
+    product: Product,
+    finish: string,
+    quantity: number,
+    variantInfo?: VariantAddPayload
+  ) => void;
   onTryLive?: (product: Product) => void;
 }
 
@@ -51,15 +89,17 @@ export function ProductDetailModal({
   allProducts = [],
   recentlyViewedIds = [],
   contactPhone,
+  enabledPaymentMethods = [],
   wishlisted,
   onToggleWishlist,
   onSelectProduct,
+  onOpenPolicy,
   onClose,
   onAddToBag,
   onBookNow,
   onTryLive,
 }: ProductDetailModalProps) {
-  const [selectedFinish, setSelectedFinish] = useState('');
+  const [selectedAttributes, setSelectedAttributes] = useState<Record<string, string>>({});
   const [quantity, setQuantity] = useState(1);
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [zoomScale, setZoomScale] = useState(1);
@@ -67,55 +107,125 @@ export function ProductDetailModal({
   const [pinNote, setPinNote] = useState('');
   const [copied, setCopied] = useState(false);
   const [justAdded, setJustAdded] = useState(false);
+  const [selectionWarning, setSelectionWarning] = useState('');
+  const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
+  const [productReviews, setProductReviews] = useState<ReviewRecord[]>([]);
+  const [reviewsLoaded, setReviewsLoaded] = useState(false);
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartScaleRef = useRef(1);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const variantSectionRef = useRef<HTMLDivElement>(null);
 
-  const galleryMeta = useMemo(
-    () => (product ? getProductGalleryMeta(product) : []),
-    [product]
-  );
+  const galleryMeta = useMemo(() => {
+    if (!product) return [];
+    const base = getProductGalleryMeta(product);
+    const seen = new Set(base.map((m) => m.url));
+    const extras: typeof base = [];
+    // Include any distinct variant-specific images so clicking a variant smoothly highlights them
+    for (const v of product.variants || []) {
+      if (v.imageUrl && !seen.has(v.imageUrl)) {
+        seen.add(v.imageUrl);
+        extras.push({ url: v.imageUrl, type: 'main', alt: `${product.name} variant` });
+      }
+    }
+    for (const g of product.variantOptions || []) {
+      for (const opt of g.values) {
+        if (opt.imageUrl && !seen.has(opt.imageUrl)) {
+          seen.add(opt.imageUrl);
+          extras.push({ url: opt.imageUrl, type: 'main', alt: `${product.name} — ${opt.label}` });
+        }
+      }
+    }
+    return [...base, ...extras];
+  }, [product]);
 
   useEffect(() => {
     if (product) {
-      setSelectedFinish(product.finishes[0]?.label || 'Classic Gold');
+      setSelectedAttributes(getInitialSelectedAttributes(product));
       setQuantity(1);
       setActiveImageIdx(0);
       setZoomScale(1);
       setPinNote('');
       setCopied(false);
       setJustAdded(false);
+      setSelectionWarning('');
+      setSizeGuideOpen(false);
       scrollContainerRef.current?.scrollTo({ top: 0 });
     }
   }, [product]);
+
+  // Fetch genuine approved customer reviews for this product only
+  useEffect(() => {
+    if (!product) return;
+    let cancelled = false;
+    setReviewsLoaded(false);
+    setProductReviews([]);
+    (async () => {
+      try {
+        const q = query(
+          collection(db, 'reviews'),
+          where('productId', '==', product.id)
+        );
+        const snap = await getDocs(q);
+        if (cancelled) return;
+        const rows = snap.docs
+          .map((d) => ({ id: d.id, ...(d.data() as Omit<ReviewRecord, 'id'>) }))
+          .filter((r) => !r.hidden)
+          .sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+        setProductReviews(rows);
+      } catch {
+        // Silently show honest empty state if offline/unavailable
+        if (!cancelled) setProductReviews([]);
+      } finally {
+        if (!cancelled) setReviewsLoaded(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [product]);
+
+  const variantState = useMemo(() => {
+    if (!product) return null;
+    return resolveProductVariantState(product, selectedAttributes);
+  }, [product, selectedAttributes]);
+
+  // Switch active gallery image when chosen variant defines a dedicated image
+  useEffect(() => {
+    if (!product || !variantState) return;
+    const targetUrl = variantState.effectiveImage;
+    if (!targetUrl) return;
+    const idx = galleryMeta.findIndex((m) => m.url === targetUrl);
+    if (idx >= 0 && idx !== activeImageIdx) {
+      setActiveImageIdx(idx);
+      setZoomScale(1);
+    }
+    // Only respond to explicit variant image change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [variantState?.selectedVariant?.id, variantState?.effectiveImage]);
 
   useEffect(() => {
     if (!product) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (zoomScale > 1) setZoomScale(1);
+        if (sizeGuideOpen) setSizeGuideOpen(false);
+        else if (zoomScale > 1) setZoomScale(1);
         else onClose();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [product, zoomScale, onClose]);
+  }, [product, zoomScale, sizeGuideOpen, onClose]);
 
   const related = useMemo(() => {
     if (!product || allProducts.length <= 1) {
       return { similar: [], youMayAlsoLike: [], paired: [], recent: [] };
     }
     const others = allProducts.filter((p) => p.id !== product.id);
-    const similar = others
-      .filter((p) => p.category === product.category)
-      .slice(0, 3);
+    const similar = others.filter((p) => p.category === product.category).slice(0, 3);
     const similarIds = new Set(similar.map((p) => p.id));
-    const youMayAlsoLike = others
-      .filter((p) => !similarIds.has(p.id))
-      .slice(0, 4);
-    const paired = others
-      .filter((p) => p.category !== product.category)
-      .slice(0, 2);
+    const youMayAlsoLike = others.filter((p) => !similarIds.has(p.id)).slice(0, 4);
+    const paired = others.filter((p) => p.category !== product.category).slice(0, 2);
     const recent = recentlyViewedIds
       .filter((id) => id !== product.id)
       .map((id) => allProducts.find((p) => p.id === id))
@@ -124,43 +234,115 @@ export function ProductDetailModal({
     return { similar, youMayAlsoLike, paired, recent };
   }, [product, allProducts, recentlyViewedIds]);
 
-  if (!product) return null;
+  if (!product || !variantState) return null;
 
   const activeMedia = galleryMeta[activeImageIdx] || {
-    url: product.image,
+    url: variantState.effectiveImage || product.image,
     type: 'main' as const,
     alt: product.imageAlt,
   };
-  const stockQty = product.stockQty ?? 12;
-  const isSoldOut = stockQty <= 0;
+
+  const stockQty = variantState.effectiveStockQty ?? 12;
+  const isSoldOut = variantState.isSoldOut;
+  const needsSelection = variantState.requiresSelection;
+  const isUnavailableCombo =
+    variantState.hasExplicitVariants &&
+    !needsSelection &&
+    (!variantState.selectedVariant || !variantState.isAvailable);
   const maxSelectable = Math.max(1, Math.min(10, stockQty));
-  const savingsPct = getSavingsPercent(product);
-  const lineSubtotal = product.price * quantity;
+  const clampedQty = Math.min(quantity, maxSelectable);
+
+  const effectivePrice = variantState.effectivePrice;
+  const effectiveCompareAt = variantState.effectiveCompareAtPrice;
+  const savingsPct =
+    effectiveCompareAt && effectiveCompareAt > effectivePrice
+      ? Math.round(((effectiveCompareAt - effectivePrice) / effectiveCompareAt) * 100)
+      : 0;
+
+  const lineSubtotal = effectivePrice * clampedQty;
   const estimatedShipping =
     lineSubtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
 
-  const specRows: { label: string; value: string }[] = [
-    { label: 'SKU', value: product.sku || '' },
-    { label: 'Category', value: product.category },
-    { label: 'Weight (per pair)', value: `${product.weightGrams} g` },
-    { label: 'Drop Length', value: `${product.dropLengthMm} mm` },
-    {
-      label: 'Width',
-      value: typeof product.widthMm === 'number' && product.widthMm > 0 ? `${product.widthMm} mm` : '',
-    },
-    { label: 'Base Metal', value: product.baseMetal || '' },
-    { label: 'Finish / Plating', value: product.finishType || '' },
-    { label: 'Stone Work', value: product.stoneType || '' },
-    { label: 'Colour Tone', value: product.color || '' },
-    { label: 'Closure / Backing', value: product.closureType || '' },
-    { label: 'Material Composition', value: product.material },
-    { label: 'Country of Origin', value: product.countryOfOrigin || '' },
-    { label: 'Occasion', value: product.occasions || '' },
-  ].filter((row) => Boolean(row.value?.trim()));
+  const showSizeGuide = hasSizeGuideContent(product);
 
-  const hasExtendedSpecs = Boolean(
-    product.baseMetal || product.stoneType || product.closureType || product.widthMm
-  );
+  const reviewCount = productReviews.length;
+  const averageRating =
+    reviewCount > 0
+      ? productReviews.reduce((sum, r) => sum + (Number(r.rating) || 0), 0) / reviewCount
+      : 0;
+
+  const displayFinish =
+    variantState.variantLabel ||
+    selectedAttributes['finish'] ||
+    product.finishes[0]?.label ||
+    'Standard';
+
+  const buildVariantPayload = (): VariantAddPayload | undefined => {
+    if (!variantState.hasExplicitVariants && !variantState.variantLabel) {
+      return undefined;
+    }
+    return {
+      variantId: variantState.selectedVariant?.id,
+      variantSku: variantState.effectiveSku,
+      variantLabel: variantState.variantLabel || displayFinish,
+      selectedAttributes: { ...selectedAttributes },
+      unitPrice: effectivePrice,
+      image: variantState.effectiveImage,
+      stockQty: variantState.effectiveStockQty,
+    };
+  };
+
+  const handleSelectOption = (groupId: string, value: string) => {
+    setSelectionWarning('');
+    setSelectedAttributes((prev) => {
+      const next = { ...prev, [groupId]: value };
+      // If switching this option makes the current combo nonexistent in explicit variants,
+      // clear only conflicting options OR snap cleanly to a matching valid variant.
+      if (variantState.hasExplicitVariants) {
+        const variants = product.variants || [];
+        const exactStillValid = variants.some((v) =>
+          Object.entries(next).every(([k, val]) => !val || v.attributes[k] === val)
+        );
+        if (!exactStillValid) {
+          const bestMatch =
+            variants.find((v) => v.attributes[groupId] === value && v.available !== false && v.stockQty > 0) ||
+            variants.find((v) => v.attributes[groupId] === value);
+          if (bestMatch) {
+            return { ...bestMatch.attributes };
+          }
+        }
+      }
+      return next;
+    });
+    setQuantity(1);
+  };
+
+  const ensureReadyForPurchase = (): boolean => {
+    if (needsSelection) {
+      setSelectionWarning(`Please select ${variantState.missingOptionNames.join(' and ')} to continue.`);
+      variantSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
+    }
+    if (isUnavailableCombo) {
+      setSelectionWarning('This combination is currently unavailable. Please choose another option.');
+      return false;
+    }
+    if (isSoldOut) return false;
+    return true;
+  };
+
+  const handleAddClick = () => {
+    if (!ensureReadyForPurchase()) return;
+    onAddToBag(product, displayFinish, clampedQty, buildVariantPayload());
+    setJustAdded(true);
+    window.setTimeout(() => setJustAdded(false), 2200);
+  };
+
+  const handleBuyNowClick = () => {
+    if (!ensureReadyForPurchase()) return;
+    onBookNow(product, displayFinish, clampedQty, buildVariantPayload());
+    onClose();
+  };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (e.touches.length === 2) {
@@ -218,17 +400,30 @@ export function ProductDetailModal({
     }
   };
 
-  const handleAddClick = () => {
-    if (isSoldOut) return;
-    onAddToBag(product, selectedFinish, quantity);
-    setJustAdded(true);
-    window.setTimeout(() => setJustAdded(false), 2200);
-  };
-
   const whatsappUrl = buildWhatsAppUrl(
     contactPhone,
-    `Hello Bawa & Co., I'm interested in "${product.name}"${product.sku ? ` (SKU: ${product.sku})` : ''} (${selectedFinish}) priced at ${formatINR(product.price)}. Could you share more details?`
+    `Hello Bawa & Co., I'm interested in "${product.name}"${variantState.effectiveSku ? ` (SKU: ${variantState.effectiveSku})` : ''}${displayFinish ? ` — ${displayFinish}` : ''} priced at ${formatINR(effectivePrice)}. Could you share more details?`
   );
+
+  // Build expandable detail sections from strictly real populated data
+  const materialRows = [
+    { label: 'Material Composition', value: product.material },
+    { label: 'Base Metal', value: product.baseMetal || '' },
+    { label: 'Finish / Plating', value: product.finishType || '' },
+    { label: 'Stone Type', value: product.stoneType || '' },
+    { label: 'Colour Tone', value: product.color || '' },
+    { label: 'Closure / Backing', value: product.closureType || '' },
+  ].filter((r) => Boolean(r.value?.trim()));
+
+  const dimensionRows = [
+    { label: 'SKU', value: variantState.effectiveSku || '' },
+    { label: 'Pair Weight', value: variantState.effectiveWeightGrams > 0 ? `${variantState.effectiveWeightGrams} g` : '' },
+    { label: 'Drop Length', value: variantState.effectiveDropLengthMm > 0 ? `${variantState.effectiveDropLengthMm} mm (${(variantState.effectiveDropLengthMm / 10).toFixed(1)} cm)` : '' },
+    { label: 'Width', value: typeof product.widthMm === 'number' && product.widthMm > 0 ? `${product.widthMm} mm` : '' },
+    { label: 'Category', value: product.category },
+    { label: 'Country of Origin', value: product.countryOfOrigin || '' },
+    { label: 'Occasions', value: product.occasions || '' },
+  ].filter((r) => Boolean(r.value?.trim()));
 
   const renderDiscoveryRow = (title: string, items: Product[], subtitle?: string) => {
     if (!onSelectProduct || items.length === 0) return null;
@@ -280,42 +475,36 @@ export function ProductDetailModal({
         className="relative w-full max-w-6xl h-full sm:h-auto sm:max-h-[92vh] overflow-y-auto bg-[#F8F6F1] border-0 sm:border border-[#DDD8CF]"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Top right floating controls */}
+        {/* Top bar */}
         <div className="sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-[#F8F6F1]/95 backdrop-blur-sm border-b border-[#DDD8CF]">
           <p className="text-[11px] uppercase tracking-[0.14em] text-[#5A554E] truncate pr-3">
             {product.category}
-            {product.sku ? ` · ${product.sku}` : ''}
+            {variantState.effectiveSku ? ` · ${variantState.effectiveSku}` : ''}
           </p>
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => void handleShare()}
               aria-label="Copy product link"
-              className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-[#FFFFFF] text-[#141311] border border-[#DDD8CF] hover:border-[#8A6D3B] transition-colors"
+              className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-[#FFFFFF] text-[#141311] border border-[#DDD8CF] hover:border-[#8A6D3B] transition-colors cursor-pointer"
               title="Copy product link"
             >
-              {copied ? (
-                <Check className="w-4 h-4 text-[#2B5D3A]" />
-              ) : (
-                <Share2 className="w-4 h-4" />
-              )}
+              {copied ? <Check className="w-4 h-4 text-[#2B5D3A]" /> : <Share2 className="w-4 h-4" />}
             </button>
             <button
               type="button"
               onClick={() => onToggleWishlist(product.id)}
               aria-label={wishlisted ? 'Remove from wishlist' : 'Save to wishlist'}
               aria-pressed={wishlisted}
-              className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-[#FFFFFF] text-[#141311] border border-[#DDD8CF] hover:border-[#8A6D3B] transition-colors"
+              className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-[#FFFFFF] text-[#141311] border border-[#DDD8CF] hover:border-[#8A6D3B] transition-colors cursor-pointer"
             >
-              <Heart
-                className={`w-4 h-4 ${wishlisted ? 'fill-[#5C1D24] text-[#5C1D24]' : ''}`}
-              />
+              <Heart className={`w-4 h-4 ${wishlisted ? 'fill-[#5C1D24] text-[#5C1D24]' : ''}`} />
             </button>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close product details"
-              className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-[#FFFFFF] text-[#141311] border border-[#DDD8CF] hover:bg-[#EFEDE7] transition-colors"
+              className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center bg-[#FFFFFF] text-[#141311] border border-[#DDD8CF] hover:bg-[#EFEDE7] transition-colors cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -324,7 +513,7 @@ export function ProductDetailModal({
 
         {/* Main 2-column PDP layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12">
-          {/* Left Multi-Image Gallery + Pinch-to-Zoom */}
+          {/* Left Multi-Image Gallery + Zoom */}
           <div className="lg:col-span-6 bg-[#EFEDE7] flex flex-col border-b lg:border-b-0 lg:border-r border-[#DDD8CF]">
             <div
               onTouchStart={handleTouchStart}
@@ -361,7 +550,7 @@ export function ProductDetailModal({
               <button
                 type="button"
                 onClick={() => setZoomScale((s) => (s > 1 ? 1 : 1.75))}
-                className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#F8F6F1]/92 border border-[#DDD8CF] text-[10px] uppercase tracking-[0.12em] text-[#141311]"
+                className="absolute bottom-3 right-3 inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-[#F8F6F1]/92 border border-[#DDD8CF] text-[10px] uppercase tracking-[0.12em] text-[#141311] cursor-pointer"
               >
                 {zoomScale > 1 ? (
                   <>
@@ -389,7 +578,7 @@ export function ProductDetailModal({
                         setActiveImageIdx(idx);
                         setZoomScale(1);
                       }}
-                      className={`shrink-0 flex flex-col items-center gap-1 ${
+                      className={`shrink-0 flex flex-col items-center gap-1 cursor-pointer ${
                         active ? 'opacity-100' : 'opacity-65 hover:opacity-100'
                       }`}
                       aria-label={`View ${IMAGE_TYPE_LABELS[media.type]}`}
@@ -427,20 +616,35 @@ export function ProductDetailModal({
               >
                 {product.name}
               </h2>
-              <p className="text-xs text-[#5A554E] mb-4">{product.shortNote}</p>
 
-              {/* Transparent Pricing */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#5A554E] mb-3">
+                <span>{product.shortNote}</span>
+                {reviewCount > 0 && (
+                  <a
+                    href="#pdp-customer-reviews"
+                    className="inline-flex items-center gap-1 text-[#141311] font-medium hover:text-[#8A6D3B] transition-colors"
+                  >
+                    <Star className="w-3.5 h-3.5 fill-[#8A6D3B] text-[#8A6D3B]" />
+                    <span className="tabular-nums">{averageRating.toFixed(1)}</span>
+                    <span className="text-[#5A554E] font-normal tabular-nums">
+                      ({reviewCount} {reviewCount === 1 ? 'review' : 'reviews'})
+                    </span>
+                  </a>
+                )}
+              </div>
+
+              {/* Transparent Live Pricing */}
               <div className="flex flex-wrap items-baseline gap-2.5 tabular-nums mb-1.5">
                 <span className="text-2xl font-medium text-[#141311]">
-                  {formatINR(product.price)}
+                  {formatINR(effectivePrice)}
                 </span>
-                {product.compareAtPrice && product.compareAtPrice > product.price && (
+                {effectiveCompareAt && effectiveCompareAt > effectivePrice && (
                   <>
                     <span className="text-sm text-[#767067] line-through">
-                      MRP {formatINR(product.compareAtPrice)}
+                      MRP {formatINR(effectiveCompareAt)}
                     </span>
                     <span className="text-xs font-medium text-[#5C1D24]">
-                      Save {savingsPct}% ({formatINR(product.compareAtPrice - product.price)})
+                      Save {savingsPct}% ({formatINR(effectiveCompareAt - effectivePrice)})
                     </span>
                   </>
                 )}
@@ -448,64 +652,154 @@ export function ProductDetailModal({
               <p className="text-[11px] text-[#5A554E]">
                 Inclusive of applicable taxes · Shipping:{' '}
                 {estimatedShipping === 0
-                  ? 'Free insured delivery'
+                  ? 'Free delivery'
                   : `${formatINR(estimatedShipping)} (free at ${formatINR(FREE_SHIPPING_THRESHOLD)}+)`}
               </p>
             </div>
 
             <p className="text-sm text-[#5A554E] leading-[1.75]">{product.description}</p>
 
-            {/* Availability & Finish */}
-            <div className="space-y-4 pt-4 border-t border-[#DDD8CF]">
+            {/* Availability & Flexible Variant Selectors */}
+            <div ref={variantSectionRef} className="space-y-4 pt-4 border-t border-[#DDD8CF]">
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#141311] font-medium">Availability</span>
                 <span
                   className={
-                    isSoldOut
-                      ? 'text-[#8C2D2D] font-medium'
-                      : stockQty <= 3
-                      ? 'text-[#5C1D24] font-medium'
-                      : 'text-[#2B5D3A] font-medium'
+                    needsSelection
+                      ? 'text-[#5A554E]'
+                      : isUnavailableCombo
+                        ? 'text-[#8C2D2D] font-medium'
+                        : isSoldOut
+                          ? 'text-[#8C2D2D] font-medium'
+                          : stockQty <= 3
+                            ? 'text-[#5C1D24] font-medium'
+                            : 'text-[#2B5D3A] font-medium'
                   }
                 >
-                  {isSoldOut
-                    ? 'Out of Stock'
-                    : stockQty <= 3
-                    ? `Only ${stockQty} left in studio`
-                    : 'In Stock · Ready to dispatch'}
+                  {needsSelection
+                    ? `Select ${variantState.missingOptionNames.join(' & ')}`
+                    : isUnavailableCombo
+                      ? 'Combination unavailable'
+                      : isSoldOut
+                        ? 'Out of Stock'
+                        : stockQty <= 3
+                          ? `Only ${stockQty} left`
+                          : 'In Stock · Ready to dispatch'}
                 </span>
               </div>
 
-              <div>
-                <span className="block text-xs tracking-[0.04em] font-medium text-[#141311] mb-2">
-                  Finish:{' '}
-                  <span className="font-normal text-[#5A554E]">{selectedFinish}</span>
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {product.finishes.map((finish) => {
-                    const active = selectedFinish === finish.label;
-                    return (
-                      <button
-                        key={finish.label}
-                        type="button"
-                        onClick={() => setSelectedFinish(finish.label)}
-                        className={`min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs border transition-colors whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'border-[#141311] bg-[#141311] text-[#F8F6F1]'
-                            : 'border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:border-[#8A6D3B]'
-                        }`}
-                      >
-                        <span
-                          className="w-3 h-3 rounded-full border border-black/15 shrink-0"
-                          style={{ backgroundColor: finish.swatchHex }}
-                          aria-hidden="true"
-                        />
-                        <span>{finish.label}</span>
-                      </button>
-                    );
-                  })}
+              {/* Dynamic Option Groups — ONLY rendered when real choices (>1 value) exist */}
+              {variantState.visibleOptionGroups.map((group) => {
+                const currentVal = selectedAttributes[group.id] || '';
+                const currentObj = group.values.find((v) => v.value === currentVal);
+                const isSizeGroup = group.type === 'size';
+
+                return (
+                  <div key={group.id} className="space-y-2">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-xs tracking-[0.04em] font-medium text-[#141311]">
+                        {group.name}:{' '}
+                        <span className="font-normal text-[#5A554E]">
+                          {currentObj
+                            ? `${currentObj.label}${currentObj.measurement ? ` (${currentObj.measurement})` : ''}`
+                            : 'Choose an option'}
+                        </span>
+                      </span>
+                      {isSizeGroup && showSizeGuide && (
+                        <button
+                          type="button"
+                          onClick={() => setSizeGuideOpen(true)}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8A6D3B] underline underline-offset-4 hover:text-[#141311] transition-colors cursor-pointer shrink-0"
+                        >
+                          <Ruler className="w-3 h-3" strokeWidth={1.6} />
+                          Size Guide
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {group.values.map((opt) => {
+                        const active = currentVal === opt.value;
+                        const status = getOptionValueStatus(
+                          product,
+                          group.id,
+                          opt.value,
+                          selectedAttributes
+                        );
+                        const soldOutOpt = !status.inStock && status.exists && !status.disabled;
+                        const disabledOpt = status.disabled;
+
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            disabled={disabledOpt}
+                            onClick={() => handleSelectOption(group.id, opt.value)}
+                            aria-pressed={active}
+                            aria-label={`${group.name}: ${opt.label}${opt.measurement ? ` (${opt.measurement})` : ''}${soldOutOpt ? ' — Sold out' : disabledOpt ? ' — Unavailable' : ''}`}
+                            className={`relative min-h-[40px] flex items-center gap-2 px-3.5 py-2 text-xs border transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                              active
+                                ? 'border-[#141311] bg-[#141311] text-[#F8F6F1]'
+                                : soldOutOpt
+                                  ? 'border-[#DDD8CF] bg-[#EFEDE7]/70 text-[#767067] line-through hover:border-[#8A6D3B]'
+                                  : 'border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:border-[#8A6D3B]'
+                            }`}
+                          >
+                            {opt.swatchHex && (
+                              <span
+                                className={`w-3.5 h-3.5 rounded-full border shrink-0 ${
+                                  active ? 'border-[#F8F6F1]/50' : 'border-black/20'
+                                }`}
+                                style={{ backgroundColor: opt.swatchHex }}
+                                aria-hidden="true"
+                              />
+                            )}
+                            <span>{opt.label}</span>
+                            {opt.measurement && (
+                              <span
+                                className={`text-[10px] tabular-nums ${
+                                  active ? 'text-[#DFD2BE]' : 'text-[#767067]'
+                                }`}
+                              >
+                                {opt.measurement}
+                              </span>
+                            )}
+                            {soldOutOpt && (
+                              <span className="no-underline text-[9px] uppercase tracking-[0.06em] text-[#8C2D2D] ml-0.5">
+                                Sold out
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Standalone Size Guide link when dimensions exist without a size selector */}
+              {!variantState.visibleOptionGroups.some((g) => g.type === 'size') && showSizeGuide && (
+                <div className="flex items-center justify-between text-xs text-[#5A554E]">
+                  <span className="tabular-nums">
+                    Dimensions: {variantState.effectiveDropLengthMm} mm drop
+                    {product.widthMm ? ` × ${product.widthMm} mm` : ''} · {variantState.effectiveWeightGrams} g
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSizeGuideOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-[#8A6D3B] underline underline-offset-4 hover:text-[#141311] transition-colors cursor-pointer shrink-0"
+                  >
+                    <Ruler className="w-3 h-3" strokeWidth={1.6} />
+                    Size Guide
+                  </button>
                 </div>
-              </div>
+              )}
+
+              {selectionWarning && (
+                <p className="text-xs text-[#8C2D2D] font-medium" role="alert">
+                  {selectionWarning}
+                </p>
+              )}
 
               {/* Quantity Selector */}
               <div className="flex items-center justify-between gap-4">
@@ -516,21 +810,21 @@ export function ProductDetailModal({
                   <button
                     type="button"
                     aria-label="Decrease quantity"
-                    disabled={isSoldOut}
+                    disabled={isSoldOut || isUnavailableCombo}
                     onClick={() => setQuantity((q) => Math.max(1, q - 1))}
-                    className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center text-[#141311] hover:bg-[#EFEDE7] transition-colors disabled:opacity-40"
+                    className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center text-[#141311] hover:bg-[#EFEDE7] transition-colors disabled:opacity-40 cursor-pointer"
                   >
                     <Minus className="w-3.5 h-3.5" />
                   </button>
                   <span className="w-9 text-center text-sm font-medium tabular-nums">
-                    {isSoldOut ? 0 : quantity}
+                    {isSoldOut || isUnavailableCombo ? 0 : clampedQty}
                   </span>
                   <button
                     type="button"
                     aria-label="Increase quantity"
-                    disabled={isSoldOut || quantity >= maxSelectable}
+                    disabled={isSoldOut || isUnavailableCombo || clampedQty >= maxSelectable}
                     onClick={() => setQuantity((q) => Math.min(maxSelectable, q + 1))}
-                    className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center text-[#141311] hover:bg-[#EFEDE7] transition-colors disabled:opacity-40"
+                    className="w-10 h-10 sm:w-9 sm:h-9 flex items-center justify-center text-[#141311] hover:bg-[#EFEDE7] transition-colors disabled:opacity-40 cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" />
                   </button>
@@ -539,7 +833,7 @@ export function ProductDetailModal({
             </div>
 
             {/* Purchase CTAs */}
-            <div className="space-y-2.5 pt-1">
+            <div className="space-y-3 pt-1">
               {onTryLive && isProductTryOnEligible(product) && (
                 <button
                   type="button"
@@ -547,7 +841,7 @@ export function ProductDetailModal({
                     onClose();
                     onTryLive(product);
                   }}
-                  className="w-full min-h-[44px] py-3 px-5 bg-[#5C1D24] text-[#F8F6F1] text-xs tracking-[0.12em] uppercase font-medium hover:bg-[#49151B] transition-colors flex items-center justify-center gap-2"
+                  className="w-full min-h-[44px] py-3 px-5 bg-[#5C1D24] text-[#F8F6F1] text-xs tracking-[0.12em] uppercase font-medium hover:bg-[#49151B] transition-colors flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <Camera className="w-4 h-4 text-[#DFD2BE]" aria-hidden="true" />
                   Try On With Camera
@@ -557,23 +851,34 @@ export function ProductDetailModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <button
                   type="button"
-                  disabled={isSoldOut}
+                  disabled={isSoldOut || isUnavailableCombo}
                   onClick={handleAddClick}
-                  className="min-h-[46px] py-3 px-5 border border-[#141311] text-[#141311] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#EFEDE7] transition-colors whitespace-nowrap disabled:opacity-40"
+                  className="min-h-[46px] py-3 px-5 border border-[#141311] text-[#141311] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#EFEDE7] transition-colors whitespace-nowrap disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  {isSoldOut ? 'Unavailable' : justAdded ? 'Added to Bag ✓' : 'Add to Bag'}
+                  {isSoldOut || isUnavailableCombo
+                    ? 'Unavailable'
+                    : justAdded
+                      ? 'Added to Bag ✓'
+                      : 'Add to Bag'}
                 </button>
                 <button
                   type="button"
-                  disabled={isSoldOut}
-                  onClick={() => {
-                    onBookNow(product, selectedFinish, quantity);
-                    onClose();
-                  }}
-                  className="min-h-[46px] py-3 px-5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors whitespace-nowrap disabled:opacity-40"
+                  disabled={isSoldOut || isUnavailableCombo}
+                  onClick={handleBuyNowClick}
+                  className="min-h-[46px] py-3 px-5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors whitespace-nowrap disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                 >
-                  {isSoldOut ? 'Sold Out' : 'Buy Now'}
+                  {isSoldOut || isUnavailableCombo ? 'Sold Out' : 'Buy Now'}
                 </button>
+              </div>
+
+              {/* Payment Trust Strip directly beneath purchase buttons */}
+              <PaymentTrustStrip
+                variant="pdp"
+                enabledMethods={enabledPaymentMethods}
+              />
+
+              <div className="pt-2">
+                <PaymentMethodsBanner enabledMethods={enabledPaymentMethods} />
               </div>
 
               <a
@@ -587,7 +892,7 @@ export function ProductDetailModal({
               </a>
             </div>
 
-            {/* Delivery PIN Estimator & Policies */}
+            {/* Delivery Estimator & Return Summary */}
             <form
               onSubmit={handleCheckPin}
               className="pt-4 border-t border-[#DDD8CF] space-y-2.5"
@@ -606,15 +911,13 @@ export function ProductDetailModal({
                   inputMode="numeric"
                   maxLength={6}
                   value={pinInput}
-                  onChange={(e) =>
-                    setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))
-                  }
+                  onChange={(e) => setPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   placeholder="Enter 6-digit PIN"
                   className="flex-1 min-h-[42px] px-3 py-2 bg-[#FFFFFF] border border-[#DDD8CF] text-xs text-[#141311] tabular-nums focus:border-[#8A6D3B] focus:outline-none"
                 />
                 <button
                   type="submit"
-                  className="min-h-[42px] px-4 py-2 border border-[#141311] text-[11px] uppercase tracking-[0.06em] font-medium text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+                  className="min-h-[42px] px-4 py-2 border border-[#141311] text-[11px] uppercase tracking-[0.06em] font-medium text-[#141311] hover:bg-[#EFEDE7] transition-colors cursor-pointer"
                 >
                   Check
                 </button>
@@ -622,60 +925,171 @@ export function ProductDetailModal({
               {pinNote && <p className="text-xs text-[#5A554E] leading-relaxed">{pinNote}</p>}
               <div className="text-[11px] text-[#5A554E] space-y-1 pt-1 leading-relaxed">
                 <p>
-                  • Dispatch in 1–2 business days · Optional keepsake box (+{formatINR(GIFT_PACK_FEE)})
+                  • Dispatch in 1–2 business days · Free delivery above {formatINR(FREE_SHIPPING_THRESHOLD)} ({formatINR(STANDARD_SHIPPING_FEE)} below)
+                </p>
+                <p>
+                  • Optional keepsake gift box (+{formatINR(GIFT_PACK_FEE)}) available at checkout
                 </p>
                 <p>
                   • 48-hour transit-damage replacement with uncut unboxing video (unworn items only)
                 </p>
-                <p className="flex items-center gap-1.5">
-                  <ShieldCheck className="w-3.5 h-3.5 text-[#8A6D3B] shrink-0" aria-hidden="true" />
-                  Server-verified Razorpay UPI/Card/Netbanking &amp; Cash on Delivery
-                </p>
               </div>
             </form>
 
-            {/* Structured Product Specifications (strictly populated values only) */}
-            <div className="pt-4 border-t border-[#DDD8CF] space-y-3">
-              <h3 className="text-xs uppercase tracking-[0.14em] text-[#8A6D3B] font-medium">
-                Specifications &amp; Care
-              </h3>
-              <dl className="divide-y divide-[#DDD8CF]/70 text-xs">
-                {specRows.map((row) => (
-                  <div key={row.label} className="py-2 flex justify-between gap-4">
-                    <dt className="text-[#141311] font-medium shrink-0">{row.label}</dt>
-                    <dd className="text-[#5A554E] text-right">{row.value}</dd>
+            {/* Expandable Product Details Accordion (strictly actual data) */}
+            <div className="pt-2 border-t border-[#DDD8CF] divide-y divide-[#DDD8CF]">
+              <details open className="group py-3">
+                <summary className="flex items-center justify-between cursor-pointer list-none text-xs uppercase tracking-[0.14em] text-[#141311] font-medium">
+                  <span>Product Details &amp; Materials</span>
+                  <ChevronDown className="w-4 h-4 text-[#8A6D3B] transition-transform group-open:rotate-180" />
+                </summary>
+                <dl className="pt-3 divide-y divide-[#DDD8CF]/60 text-xs">
+                  {materialRows.map((row) => (
+                    <div key={row.label} className="py-2 flex justify-between gap-4">
+                      <dt className="text-[#141311] font-medium shrink-0">{row.label}</dt>
+                      <dd className="text-[#5A554E] text-right">{row.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+
+              <details className="group py-3">
+                <summary className="flex items-center justify-between cursor-pointer list-none text-xs uppercase tracking-[0.14em] text-[#141311] font-medium">
+                  <span>Dimensions, Weight &amp; SKU</span>
+                  <ChevronDown className="w-4 h-4 text-[#8A6D3B] transition-transform group-open:rotate-180" />
+                </summary>
+                <dl className="pt-3 divide-y divide-[#DDD8CF]/60 text-xs">
+                  {dimensionRows.map((row) => (
+                    <div key={row.label} className="py-2 flex justify-between gap-4">
+                      <dt className="text-[#141311] font-medium shrink-0">{row.label}</dt>
+                      <dd className="text-[#5A554E] text-right tabular-nums">{row.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+
+              <details className="group py-3">
+                <summary className="flex items-center justify-between cursor-pointer list-none text-xs uppercase tracking-[0.14em] text-[#141311] font-medium">
+                  <span>Care Instructions</span>
+                  <ChevronDown className="w-4 h-4 text-[#8A6D3B] transition-transform group-open:rotate-180" />
+                </summary>
+                <p className="pt-3 text-xs text-[#5A554E] leading-relaxed">{product.careNote}</p>
+              </details>
+
+              {product.packageContents && product.packageContents.trim() && (
+                <details className="group py-3">
+                  <summary className="flex items-center justify-between cursor-pointer list-none text-xs uppercase tracking-[0.14em] text-[#141311] font-medium">
+                    <span>Package Contents</span>
+                    <ChevronDown className="w-4 h-4 text-[#8A6D3B] transition-transform group-open:rotate-180" />
+                  </summary>
+                  <p className="pt-3 text-xs text-[#5A554E] leading-relaxed">
+                    {product.packageContents}
+                  </p>
+                </details>
+              )}
+
+              {(product.designInspiration || product.stylingNotes) && (
+                <details className="group py-3">
+                  <summary className="flex items-center justify-between cursor-pointer list-none text-xs uppercase tracking-[0.14em] text-[#141311] font-medium">
+                    <span>Craft Story &amp; Styling</span>
+                    <ChevronDown className="w-4 h-4 text-[#8A6D3B] transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="pt-3 space-y-3 text-xs text-[#5A554E] leading-relaxed">
+                    {product.designInspiration && (
+                      <div>
+                        <p className="text-[#141311] font-medium mb-1">Design Inspiration</p>
+                        <p>{product.designInspiration}</p>
+                      </div>
+                    )}
+                    {product.stylingNotes && (
+                      <div>
+                        <p className="text-[#141311] font-medium mb-1">Styling Suggestions</p>
+                        <p>{product.stylingNotes}</p>
+                      </div>
+                    )}
                   </div>
-                ))}
-                <div className="py-2 flex justify-between gap-4">
-                  <dt className="text-[#141311] font-medium shrink-0">Care Instructions</dt>
-                  <dd className="text-[#5A554E] text-right">{product.careNote}</dd>
-                </div>
-              </dl>
-              {!hasExtendedSpecs && (
-                <p className="text-[11px] text-[#767067] italic">
-                  Additional atelier measurements (closure type, base metal &amp; width) coming soon.
-                </p>
+                </details>
               )}
             </div>
 
-            {/* Design Inspiration & Styling Notes (only when populated) */}
-            {(product.designInspiration || product.stylingNotes) && (
-              <div className="pt-4 border-t border-[#DDD8CF] space-y-3 text-xs text-[#5A554E] leading-relaxed">
-                {product.designInspiration && (
-                  <div>
-                    <p className="text-[#141311] font-medium mb-1">Design Inspiration</p>
-                    <p>{product.designInspiration}</p>
-                  </div>
-                )}
-                {product.stylingNotes && (
-                  <div>
-                    <p className="text-[#141311] font-medium mb-1">Styling Suggestions</p>
-                    <p>{product.stylingNotes}</p>
-                  </div>
-                )}
-              </div>
+            {onOpenPolicy && (
+              <TrustConversionStrip compact onOpenPolicy={onOpenPolicy} />
             )}
           </div>
+        </div>
+
+        {/* Genuine Customer Reviews for This Product */}
+        <div
+          id="pdp-customer-reviews"
+          className="border-t border-[#DDD8CF] bg-[#F8F6F1] px-6 sm:px-8 lg:px-10 py-8 space-y-5"
+        >
+          <div className="flex flex-wrap items-baseline justify-between gap-3">
+            <div>
+              <h3 className="font-serif text-xl sm:text-2xl text-[#141311]">
+                Customer Reviews
+              </h3>
+              {reviewsLoaded && reviewCount > 0 && (
+                <p className="text-xs text-[#5A554E] mt-1 inline-flex items-center gap-1.5">
+                  <span className="font-medium text-[#141311] tabular-nums">
+                    {averageRating.toFixed(1)} / 5
+                  </span>
+                  <span>from {reviewCount} genuine {reviewCount === 1 ? 'review' : 'reviews'}</span>
+                </p>
+              )}
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                const el = document.getElementById('reviews');
+                if (el) el.scrollIntoView({ behavior: 'smooth' });
+              }}
+              className="text-xs font-medium text-[#141311] underline underline-offset-4 decoration-[#8A6D3B]/60 hover:text-[#8A6D3B] cursor-pointer"
+            >
+              Write or browse all reviews
+            </button>
+          </div>
+
+          {!reviewsLoaded ? (
+            <p className="text-xs text-[#767067]">Loading customer reviews…</p>
+          ) : reviewCount === 0 ? (
+            <p className="text-xs text-[#5A554E]">
+              No reviews yet for this design. Verified buyers can share their experience after delivery.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {productReviews.slice(0, 6).map((rev) => (
+                <div
+                  key={rev.id}
+                  className="bg-[#FFFFFF] border border-[#DDD8CF] p-4 space-y-2"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-medium text-[#141311]">
+                      {rev.authorName}
+                      {rev.verifiedBuyer && (
+                        <span className="ml-1.5 text-[10px] text-[#2B5D3A] font-normal">
+                          · Verified buyer
+                        </span>
+                      )}
+                    </span>
+                    <div className="flex items-center gap-0.5" aria-label={`${rev.rating} out of 5 stars`}>
+                      {[1, 2, 3, 4, 5].map((n) => (
+                        <Star
+                          key={n}
+                          className={`w-3 h-3 ${
+                            n <= rev.rating
+                              ? 'fill-[#8A6D3B] text-[#8A6D3B]'
+                              : 'text-[#DDD8CF]'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <p className="text-xs text-[#5A554E] leading-relaxed">{rev.comment}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* Product Discovery Sections (100% real catalog data) */}
@@ -701,7 +1115,7 @@ export function ProductDetailModal({
                       <button
                         type="button"
                         onClick={() => onSelectProduct?.(pair)}
-                        className="w-16 h-20 shrink-0 bg-[#EFEDE7] overflow-hidden"
+                        className="w-16 h-20 shrink-0 bg-[#EFEDE7] overflow-hidden cursor-pointer"
                       >
                         <ResilientImage
                           src={pair.image}
@@ -715,7 +1129,7 @@ export function ProductDetailModal({
                         <button
                           type="button"
                           onClick={() => onSelectProduct?.(pair)}
-                          className="font-serif text-base text-[#141311] truncate block hover:text-[#8A6D3B] text-left w-full"
+                          className="font-serif text-base text-[#141311] truncate block hover:text-[#8A6D3B] text-left w-full cursor-pointer"
                         >
                           {pair.name}
                         </button>
@@ -724,17 +1138,10 @@ export function ProductDetailModal({
                         </p>
                         <button
                           type="button"
-                          disabled={(pair.stockQty ?? 12) <= 0}
-                          onClick={() =>
-                            onAddToBag(
-                              pair,
-                              pair.finishes[0]?.label || 'Classic Gold',
-                              1
-                            )
-                          }
-                          className="text-xs font-medium text-[#141311] underline underline-offset-4 hover:text-[#8A6D3B] disabled:opacity-40"
+                          onClick={() => onSelectProduct?.(pair)}
+                          className="text-xs font-medium text-[#141311] underline underline-offset-4 hover:text-[#8A6D3B] cursor-pointer"
                         >
-                          + Add to Bag
+                          View Piece
                         </button>
                       </div>
                     </div>
@@ -743,34 +1150,47 @@ export function ProductDetailModal({
               </div>
             )}
 
-            {renderDiscoveryRow(
-              'Similar Designs',
-              related.similar,
-              `More in ${product.category}`
-            )}
+            {renderDiscoveryRow('Similar Designs', related.similar, `More in ${product.category}`)}
             {renderDiscoveryRow('You May Also Like', related.youMayAlsoLike)}
             {renderDiscoveryRow('Recently Viewed', related.recent)}
           </div>
         )}
 
-        {/* Compact Sticky Mobile Buy Bar (< md only, ≤12% viewport height) */}
-        <div className="md:hidden sticky bottom-0 z-20 bg-[#F8F6F1]/98 backdrop-blur-sm border-t border-[#DDD8CF] px-4 py-2.5 flex items-center justify-between gap-3">
+        {/* Compact Sticky Mobile Buy Bar (< md only, ≤64px height) */}
+        <div className="md:hidden sticky bottom-0 z-20 bg-[#F8F6F1]/98 backdrop-blur-sm border-t border-[#DDD8CF] px-4 py-2 flex items-center justify-between gap-3 h-[60px]">
           <div className="min-w-0">
-            <p className="text-xs font-medium text-[#141311] truncate">{product.name}</p>
+            <p className="text-xs font-medium text-[#141311] truncate">
+              {displayFinish || product.name}
+            </p>
             <p className="text-xs text-[#5A554E] tabular-nums font-medium">
-              {formatINR(product.price)}
+              {formatINR(effectivePrice)}
             </p>
           </div>
           <button
             type="button"
-            disabled={isSoldOut}
+            disabled={isSoldOut || isUnavailableCombo}
             onClick={handleAddClick}
-            className="min-h-[44px] px-5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.08em] font-medium whitespace-nowrap shrink-0 disabled:opacity-40"
+            className="min-h-[40px] px-4 bg-[#141311] text-[#F8F6F1] text-[11px] uppercase tracking-[0.08em] font-medium whitespace-nowrap shrink-0 disabled:opacity-40 cursor-pointer"
           >
-            {isSoldOut ? 'Sold Out' : justAdded ? 'Added ✓' : 'Add to Bag'}
+            {isSoldOut || isUnavailableCombo
+              ? 'Sold Out'
+              : needsSelection
+                ? 'Choose Option'
+                : justAdded
+                  ? 'Added ✓'
+                  : 'Add to Bag'}
           </button>
         </div>
       </div>
+
+      {sizeGuideOpen && (
+        <SizeGuideModal
+          product={product}
+          effectiveDropLengthMm={variantState.effectiveDropLengthMm}
+          effectiveWeightGrams={variantState.effectiveWeightGrams}
+          onClose={() => setSizeGuideOpen(false)}
+        />
+      )}
     </div>
   );
 }

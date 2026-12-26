@@ -5,6 +5,7 @@ import {
   getSavingsPercent,
   isProductTryOnEligible,
 } from '../types';
+import { getProductPriceRange, hasExplicitProductVariants } from '../lib/variants';
 import { ResilientImage } from './ResilientImage';
 
 interface ProductGridCardProps {
@@ -35,10 +36,20 @@ export function ProductGridCard({
   const displayTag = badgeNote || product.tag;
   const hoverImage = product.galleryImages?.[0];
   const savingsPct = getSavingsPercent(product);
-  const stockQty = product.stockQty ?? 12;
+  const hasVariants = hasExplicitProductVariants(product);
+  const priceRange = getProductPriceRange(product);
+  const totalVariantStock = hasVariants
+    ? (product.variants || [])
+        .filter((v) => v.available !== false)
+        .reduce((sum, v) => sum + Math.max(0, v.stockQty), 0)
+    : undefined;
+  const stockQty = hasVariants ? (totalVariantStock ?? 0) : (product.stockQty ?? 12);
   const isSoldOut = stockQty <= 0;
   const isLowStock = stockQty > 0 && stockQty <= 3;
   const primaryAlt = product.imageAlt?.trim() || `${product.name} — ${product.category} jhumka`;
+  const hasMultipleOptions =
+    hasVariants &&
+    (product.variantOptions || []).filter((g) => g.values.length > 1).length > 1;
 
   return (
     <article className="group h-full flex flex-col">
@@ -192,35 +203,45 @@ export function ProductGridCard({
               </span>
             </div>
             <div className="flex items-baseline gap-1.5 shrink-0 tabular-nums">
-              {product.compareAtPrice && product.compareAtPrice > product.price && (
+              {!priceRange.varies && product.compareAtPrice && product.compareAtPrice > product.price && (
                 <span className="text-xs text-[#767067] line-through">
                   {formatINR(product.compareAtPrice)}
                 </span>
               )}
               <span className="text-[15px] font-medium text-[#141311]">
-                {formatINR(product.price)}
+                {priceRange.varies ? `From ${formatINR(priceRange.min)}` : formatINR(priceRange.min)}
               </span>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2.5">
+          {hasMultipleOptions ? (
             <button
               type="button"
-              disabled={isSoldOut}
-              onClick={() => onAddToBag(product, chosenFinish, 1)}
-              className="min-h-[44px] sm:min-h-[40px] py-2.5 px-3 border border-[#141311] text-[#141311] text-xs tracking-[0.04em] font-medium hover:bg-[#EFEDE7] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+              onClick={() => onOpenDetail(product)}
+              className="w-full min-h-[44px] sm:min-h-[40px] py-2.5 px-3 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.06em] uppercase font-medium hover:bg-[#262420] transition-colors whitespace-nowrap"
             >
-              {isSoldOut ? 'Unavailable' : 'Add to Bag'}
+              {isSoldOut ? 'View Details (Sold Out)' : 'Select Options'}
             </button>
-            <button
-              type="button"
-              disabled={isSoldOut}
-              onClick={() => onBookNow(product, chosenFinish, 1)}
-              className="min-h-[44px] sm:min-h-[40px] py-2.5 px-3 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.04em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              {isSoldOut ? 'Sold Out' : 'Buy Now'}
-            </button>
-          </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={isSoldOut}
+                onClick={() => onAddToBag(product, chosenFinish, 1)}
+                className="min-h-[44px] sm:min-h-[40px] py-2.5 px-3 border border-[#141311] text-[#141311] text-xs tracking-[0.04em] font-medium hover:bg-[#EFEDE7] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {isSoldOut ? 'Unavailable' : 'Add to Bag'}
+              </button>
+              <button
+                type="button"
+                disabled={isSoldOut}
+                onClick={() => onBookNow(product, chosenFinish, 1)}
+                className="min-h-[44px] sm:min-h-[40px] py-2.5 px-3 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.04em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {isSoldOut ? 'Sold Out' : 'Buy Now'}
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </article>

@@ -1,22 +1,26 @@
 import { useEffect } from 'react';
-import { Heart, Minus, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Heart, Minus, Plus, Trash2, X } from 'lucide-react';
 import {
   CartItem,
   FREE_SHIPPING_THRESHOLD,
   GIFT_PACK_FEE,
   Product,
+  RazorpayPaymentMethodKey,
   STANDARD_SHIPPING_FEE,
   formatINR,
 } from '../types';
+import { getCartItemKey } from '../lib/variants';
 import { ResilientImage } from './ResilientImage';
+import { PaymentTrustStrip } from './PaymentTrustStrip';
 
 interface CartDrawerProps {
   open: boolean;
   items: CartItem[];
   products?: Product[];
+  enabledPaymentMethods?: RazorpayPaymentMethodKey[];
   onClose: () => void;
-  onUpdateQty: (productId: string, finish: string, delta: number) => void;
-  onRemoveItem: (productId: string, finish: string) => void;
+  onUpdateQty: (itemKey: string, delta: number) => void;
+  onRemoveItem: (itemKey: string) => void;
   onSaveForLater?: (item: CartItem) => void;
   onProceedToBooking: () => void;
 }
@@ -25,6 +29,7 @@ export function CartDrawer({
   open,
   items,
   products = [],
+  enabledPaymentMethods = [],
   onClose,
   onUpdateQty,
   onRemoveItem,
@@ -49,8 +54,17 @@ export function CartDrawer({
   const remainingForFree = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
   const progressPct = Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100));
 
-  const getMaxQty = (productId: string): number => {
-    const prod = products.find((p) => p.id === productId);
+  const getMaxQty = (item: CartItem): number => {
+    const prod = products.find((p) => p.id === item.productId);
+    if (prod && item.variantId && Array.isArray(prod.variants)) {
+      const variant = prod.variants.find((v) => v.id === item.variantId);
+      if (variant) {
+        return Math.max(1, Math.min(10, variant.stockQty));
+      }
+    }
+    if (typeof item.stockQty === 'number') {
+      return Math.max(1, Math.min(10, item.stockQty));
+    }
     if (!prod || typeof prod.stockQty !== 'number') return 10;
     return Math.max(1, Math.min(10, prod.stockQty));
   };
@@ -101,11 +115,13 @@ export function CartDrawer({
           ) : (
             <div className="divide-y divide-[#DDD8CF]">
               {items.map((item) => {
-                const maxQty = getMaxQty(item.productId);
+                const itemKey = getCartItemKey(item);
+                const maxQty = getMaxQty(item);
                 const atStockCap = item.quantity >= maxQty;
+                const displayVariant = item.variantLabel || item.finish;
                 return (
                   <div
-                    key={`${item.productId}-${item.finish}`}
+                    key={itemKey}
                     className="py-5 first:pt-0 flex gap-4"
                   >
                     <div className="w-20 h-24 shrink-0 bg-[#EFEDE7] overflow-hidden border border-[#DDD8CF]">
@@ -125,23 +141,28 @@ export function CartDrawer({
                         </h3>
                         <button
                           type="button"
-                          onClick={() => onRemoveItem(item.productId, item.finish)}
+                          onClick={() => onRemoveItem(itemKey)}
                           aria-label={`Remove ${item.productName}`}
                           className="p-1.5 text-[#767067] hover:text-[#5C1D24] transition-colors shrink-0"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-                      <p className="text-xs text-[#5A554E] mt-0.5">
-                        {item.finish} · {formatINR(item.unitPrice)} each
+                      <p className="text-xs text-[#5A554E] mt-0.5 tabular-nums">
+                        {displayVariant} · {formatINR(item.unitPrice)} each
                       </p>
+                      {item.variantSku && (
+                        <p className="text-[10px] font-mono text-[#767067] mt-0.5 tracking-[0.02em]">
+                          SKU: {item.variantSku}
+                        </p>
+                      )}
 
                       <div className="flex items-center justify-between mt-3">
                         <div className="inline-flex items-center border border-[#DDD8CF] bg-[#FFFFFF]">
                           <button
                             type="button"
                             aria-label={`Decrease quantity for ${item.productName}`}
-                            onClick={() => onUpdateQty(item.productId, item.finish, -1)}
+                            onClick={() => onUpdateQty(itemKey, -1)}
                             className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center hover:bg-[#EFEDE7] transition-colors"
                           >
                             <Minus className="w-3 h-3" />
@@ -153,7 +174,7 @@ export function CartDrawer({
                             type="button"
                             disabled={atStockCap}
                             aria-label={`Increase quantity for ${item.productName}`}
-                            onClick={() => onUpdateQty(item.productId, item.finish, 1)}
+                            onClick={() => onUpdateQty(itemKey, 1)}
                             className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center hover:bg-[#EFEDE7] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
                           >
                             <Plus className="w-3 h-3" />
@@ -194,8 +215,8 @@ export function CartDrawer({
             <div className="space-y-1.5">
               <p className="text-xs text-[#5A554E]">
                 {remainingForFree > 0
-                  ? `Add ${formatINR(remainingForFree)} more for complimentary insured delivery.`
-                  : 'Complimentary insured Pan-India delivery applied.'}
+                  ? `Add ${formatINR(remainingForFree)} more for complimentary delivery.`
+                  : 'Complimentary Pan-India delivery applied.'}
               </p>
               <div className="h-[2px] w-full bg-[#EFEDE7] overflow-hidden">
                 <div
@@ -211,7 +232,7 @@ export function CartDrawer({
                 <span className="tabular-nums">{formatINR(subtotal)}</span>
               </div>
               <div className="flex justify-between text-[#5A554E]">
-                <span>Insured Shipping</span>
+                <span>Shipping</span>
                 <span className="tabular-nums">
                   {shippingFee === 0 ? 'Free' : formatINR(shippingFee)}
                 </span>
@@ -236,10 +257,10 @@ export function CartDrawer({
               Proceed to Checkout
             </button>
 
-            <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#5A554E]">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#8A6D3B]" aria-hidden="true" />
-              Verified Razorpay &amp; Cash on Delivery · Guest checkout supported
-            </p>
+            <PaymentTrustStrip
+              variant="cart"
+              enabledMethods={enabledPaymentMethods}
+            />
           </div>
         )}
       </div>

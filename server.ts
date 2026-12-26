@@ -4,6 +4,7 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
 import nodemailer from 'nodemailer';
+import { validateOrderForRazorpay } from './functions/api/payments/razorpay/_validateOrder.ts';
 import {
   renderCustomerEmail,
   SERVER_EMAIL_EVENTS,
@@ -896,51 +897,39 @@ app.post('/api/payments/razorpay/create-order', async (req: Request, res: Respon
   const body = req.body as {
     amountInr?: unknown;
     receipt?: unknown;
-    subtotalInr?: unknown;
-    shippingFeeInr?: unknown;
-    giftPackFeeInr?: unknown;
-    coupon?: LoyaltyCouponPayload;
-    items?: CouponCartItem[];
-    customerUid?: string;
-    customerEmail?: string;
-    customerPhone?: string;
+    giftPack?: unknown;
+    coupon?: { code?: unknown } | null;
+    items?: unknown;
+    customerUid?: unknown;
+    customerEmail?: unknown;
+    customerPhone?: unknown;
   };
 
-  let amountInr = Number(body?.amountInr);
   const receipt = typeof body?.receipt === 'string' ? body.receipt.trim() : '';
-
-  // Optional authoritative server-side discount verification when coupon + items are passed
-  if (body?.coupon && body.coupon.code && Array.isArray(body?.items) && body.items.length > 0) {
-    const safeItems = body.items.slice(0, 20).map((it) => ({
-      productId: String(it?.productId || ''),
-      productName: String(it?.productName || '').slice(0, 100),
-      unitPrice: Number(it?.unitPrice || 0),
-      quantity: Math.max(1, Math.min(20, Math.floor(Number(it?.quantity || 1)))),
-    }));
-    const itemSubtotal = safeItems.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0);
-    const check = validateAndCalculateCoupon({
-      coupon: body.coupon,
-      items: safeItems,
-      subtotal: itemSubtotal,
-      customerUid: String(body.customerUid || ''),
-      customerEmail: String(body.customerEmail || ''),
-      customerPhone: String(body.customerPhone || ''),
-    });
-    if (!check.valid) {
-      res.status(400).json({ error: check.reason });
-      return;
-    }
-    const shipFee = Math.max(0, Number(body.shippingFeeInr) || 0);
-    const giftFee = Math.max(0, Number(body.giftPackFeeInr) || 0);
-    amountInr = Math.max(1, Math.round(itemSubtotal - check.discountAmount + shipFee + giftFee));
-  }
-
-  if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 505000) {
-    res.status(400).json({ error: 'Invalid order amount.' });
-    return;
-  }
   if (!/^BC-[0-9]{6}$/.test(receipt)) {
     res.status(400).json({ error: 'Invalid order receipt format.' });
+    return;
+  }
+
+  const validation = await validateOrderForRazorpay({
+    items: body?.items,
+    giftPack: body?.giftPack,
+    couponCode:
+      body?.coupon && typeof body.coupon.code === 'string' ? body.coupon.code : '',
+    clientAmountInr: body?.amountInr,
+    customerUid: typeof body?.customerUid === 'string' ? body.customerUid : '',
+    customerEmail: typeof body?.customerEmail === 'string' ? body.customerEmail : '',
+    customerPhone: typeof body?.customerPhone === 'string' ? body.customerPhone : '',
+  });
+
+  if (!validation.ok) {
+    res.status(validation.status).json({ error: validation.error });
+    return;
+  }
+
+  const amountInr = validation.authoritativeAmountInr;
+  if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 505000) {
+    res.status(400).json({ error: 'Invalid order amount.' });
     return;
   }
 

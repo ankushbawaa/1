@@ -187,7 +187,9 @@ function buildInvoicePdfDoc(invoice: InvoiceRecord, logoDataUrl: string | null):
   doc.setFontSize(8.2);
 
   for (const line of invoice.items) {
-    const nameText = `${line.productName} (${line.finish})`;
+    const label = line.variantLabel || line.finish;
+    const skuPart = line.variantSku ? ` [SKU: ${line.variantSku}]` : '';
+    const nameText = `${line.productName} (${label})${skuPart}`;
     const nameWrapped = doc.splitTextToSize(nameText, 190);
     const rowH = Math.max(24, nameWrapped.length * 11 + 10);
 

@@ -22,6 +22,9 @@ import {
   ShieldCheck,
   Tag,
 } from 'lucide-react';
+import { PaymentTrustStrip } from './PaymentTrustStrip';
+import { PaymentMethodsBanner } from './PaymentMethodsBanner';
+import { getCartItemKey } from '../lib/variants';
 import { buildWhatsAppUrl } from '../data/products';
 import { ADMIN_EMAIL, db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { computeOrderLookupKey, saveLocalGuestOrder } from '../lib/crypto';
@@ -305,6 +308,10 @@ export function OrderBookingSection({
           quantity: item.quantity,
           hsnCode: match?.hsnCode || gstSettings.defaultHsnCode || '',
           gstRate: Number(match?.gstRate ?? gstSettings.defaultGstRate ?? 0),
+          ...(item.variantId ? { variantId: item.variantId } : {}),
+          ...(item.variantSku ? { variantSku: item.variantSku } : {}),
+          ...(item.variantLabel ? { variantLabel: item.variantLabel } : {}),
+          ...(item.selectedAttributes ? { selectedAttributes: item.selectedAttributes } : {}),
         };
       });
     }
@@ -977,10 +984,21 @@ export function OrderBookingSection({
           receipt: orderNumber,
           subtotalInr: subtotal,
           shippingFeeInr: shippingFee,
+          giftPack,
           giftPackFeeInr: giftPackFee,
           customerUid: user?.uid || 'guest',
           customerEmail: cleanEmail,
           customerPhone: cleanPhone,
+          // Always send line items so the server validates variant IDs, prices & stock authoritatively
+          items: activeItems.map((it) => ({
+            productId: it.productId,
+            productName: it.productName,
+            finish: it.finish,
+            unitPrice: it.unitPrice,
+            quantity: it.quantity,
+            ...(it.variantId ? { variantId: it.variantId } : {}),
+            ...(it.variantSku ? { variantSku: it.variantSku } : {}),
+          })),
           ...(appliedCoupon && discountAmount > 0
             ? {
                 coupon: {
@@ -1002,12 +1020,6 @@ export function OrderBookingSection({
                   redeemedAtIso: appliedCoupon.redeemedAtIso,
                   redeemedOrderNumber: appliedCoupon.redeemedOrderNumber,
                 },
-                items: activeItems.map((it) => ({
-                  productId: it.productId,
-                  productName: it.productName,
-                  unitPrice: it.unitPrice,
-                  quantity: it.quantity,
-                })),
               }
             : {}),
         }),
@@ -1689,6 +1701,15 @@ export function OrderBookingSection({
                       : `Place COD Order · ${formatINR(totalAmount)}`}
                 </button>
 
+                <PaymentTrustStrip
+                  variant="checkout"
+                  enabledMethods={storeSettings.enabledPaymentMethods || []}
+                />
+
+                <div className="pt-2">
+                  <PaymentMethodsBanner enabledMethods={storeSettings.enabledPaymentMethods} />
+                </div>
+
                 <div className="flex flex-wrap items-center gap-4 pt-1">
                   <a
                     href={guestWhatsAppUrl}
@@ -1717,14 +1738,19 @@ export function OrderBookingSection({
                 <div className="divide-y divide-[#DDD8CF] text-sm">
                   {activeItems.map((item) => (
                     <div
-                      key={`${item.productId}-${item.finish}`}
+                      key={getCartItemKey(item)}
                       className="py-3 first:pt-0 flex justify-between gap-3"
                     >
                       <div>
                         <p className="text-[#141311] font-medium">{item.productName}</p>
                         <p className="text-xs text-[#5A554E]">
-                          {item.finish} · Qty {item.quantity}
+                          {item.variantLabel || item.finish} · Qty {item.quantity}
                         </p>
+                        {item.variantSku && (
+                          <p className="text-[10px] font-mono text-[#767067] mt-0.5">
+                            SKU: {item.variantSku}
+                          </p>
+                        )}
                       </div>
                       <span className="tabular-nums text-[#141311] shrink-0">
                         {formatINR(item.unitPrice * item.quantity)}

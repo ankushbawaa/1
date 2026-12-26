@@ -50,7 +50,7 @@ service cloud.firestore {
         data.keys().hasOnly([
           'merchantName', 'heroKicker', 'heroTitle', 'heroSubtitle',
           'announcementText', 'paymentLinkUrl', 'contactPhone',
-          'updatedBy', 'updatedAt'
+          'enabledPaymentMethods', 'updatedBy', 'updatedAt'
         ]) &&
         data.merchantName is string && data.merchantName.size() >= 2 && data.merchantName.size() <= 80 &&
         data.heroKicker is string && data.heroKicker.size() <= 100 &&
@@ -61,6 +61,11 @@ service cloud.firestore {
         (data.paymentLinkUrl == '' || data.paymentLinkUrl.matches('^https://.*')) &&
         data.contactPhone is string && data.contactPhone.size() <= 20 &&
         data.contactPhone.matches('^[0-9+\\-\\s()]*$') &&
+        (!('enabledPaymentMethods' in data) || (
+          data.enabledPaymentMethods is list &&
+          data.enabledPaymentMethods.size() <= 6 &&
+          data.enabledPaymentMethods.hasOnly(['upi', 'visa', 'mastercard', 'rupay', 'wallets', 'netbanking'])
+        )) &&
         data.updatedBy is string && data.updatedBy.size() <= 128 &&
         data.updatedBy == request.auth.uid &&
         data.updatedAt is timestamp;
@@ -95,12 +100,19 @@ service cloud.firestore {
     function isValidOrderItem(item) {
       return item is map &&
         item.keys().hasAll(['productId', 'productName', 'finish', 'unitPrice', 'quantity']) &&
-        item.keys().hasOnly(['productId', 'productName', 'finish', 'unitPrice', 'quantity', 'hsnCode', 'gstRate']) &&
+        item.keys().hasOnly([
+          'productId', 'productName', 'finish', 'unitPrice', 'quantity',
+          'hsnCode', 'gstRate', 'variantId', 'variantSku', 'variantLabel', 'selectedAttributes'
+        ]) &&
         item.productId is string && item.productId.size() >= 1 && item.productId.size() <= 64 &&
         item.productName is string && item.productName.size() >= 2 && item.productName.size() <= 100 &&
-        item.finish is string && item.finish.size() >= 2 && item.finish.size() <= 50 &&
+        item.finish is string && item.finish.size() >= 2 && item.finish.size() <= 120 &&
         (item.unitPrice is int || item.unitPrice is float) && item.unitPrice > 0 && item.unitPrice <= 100000 &&
-        item.quantity is int && item.quantity >= 1 && item.quantity <= 20;
+        item.quantity is int && item.quantity >= 1 && item.quantity <= 20 &&
+        (!('variantId' in item) || (item.variantId is string && item.variantId.size() <= 64)) &&
+        (!('variantSku' in item) || (item.variantSku is string && item.variantSku.size() <= 40)) &&
+        (!('variantLabel' in item) || (item.variantLabel is string && item.variantLabel.size() <= 120)) &&
+        (!('selectedAttributes' in item) || (item.selectedAttributes is map && item.selectedAttributes.size() <= 6));
     }
 
     function isValidOrder(data) {
@@ -238,6 +250,7 @@ service cloud.firestore {
           'sku', 'tryOnEnabled', 'tryOnImage', 'tryOnLeftAsset', 'tryOnRightAsset',
           'tryOnModel3dUrl', 'tryOnWidthMm', 'tryOnAnchorX', 'tryOnAnchorY',
           'tryOnScale', 'tryOnRotationDeg',
+          'variantOptions', 'variants', 'packageContents', 'sizeGuideNote',
           'updatedBy', 'updatedAt'
         ]) &&
         data.name is string && data.name.size() >= 2 && data.name.size() <= 100 &&
@@ -284,6 +297,10 @@ service cloud.firestore {
         (!('tryOnAnchorY' in data) || ((data.tryOnAnchorY is int || data.tryOnAnchorY is float) && data.tryOnAnchorY >= 0 && data.tryOnAnchorY <= 1)) &&
         (!('tryOnScale' in data) || ((data.tryOnScale is int || data.tryOnScale is float) && data.tryOnScale >= 0.3 && data.tryOnScale <= 2.5)) &&
         (!('tryOnRotationDeg' in data) || ((data.tryOnRotationDeg is int || data.tryOnRotationDeg is float) && data.tryOnRotationDeg >= -45 && data.tryOnRotationDeg <= 45)) &&
+        (!('variantOptions' in data) || (data.variantOptions is list && data.variantOptions.size() <= 4)) &&
+        (!('variants' in data) || (data.variants is list && data.variants.size() <= 30)) &&
+        (!('packageContents' in data) || (data.packageContents is string && data.packageContents.size() <= 260)) &&
+        (!('sizeGuideNote' in data) || (data.sizeGuideNote is string && data.sizeGuideNote.size() <= 260)) &&
         data.updatedBy is string && data.updatedBy.size() <= 128 &&
         data.updatedBy == request.auth.uid &&
         data.updatedAt is timestamp;

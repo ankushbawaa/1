@@ -12,6 +12,7 @@
         "announcementText": { "type": "string", "maxLength": 140 },
         "paymentLinkUrl": { "type": "string", "maxLength": 300 },
         "contactPhone": { "type": "string", "maxLength": 20, "pattern": "^[0-9+\\-\\s()]*$" },
+        "enabledPaymentMethods": { "type": "array", "maxItems": 6 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -153,6 +154,10 @@
         "tryOnAnchorY": { "type": "number" },
         "tryOnScale": { "type": "number" },
         "tryOnRotationDeg": { "type": "number" },
+        "variantOptions": { "type": "array", "maxItems": 4 },
+        "variants": { "type": "array", "maxItems": 30 },
+        "packageContents": { "type": "string", "maxLength": 260 },
+        "sizeGuideNote": { "type": "string", "maxLength": 260 },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

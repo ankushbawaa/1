@@ -53,9 +53,12 @@ import {
 } from './types';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { ResilientImage } from './components/ResilientImage';
-import { ProductDetailModal } from './components/ProductDetailModal';
+import { ProductDetailModal, VariantAddPayload } from './components/ProductDetailModal';
 import { ProductGridCard } from './components/ProductGridCard';
 import { CartDrawer } from './components/CartDrawer';
+import { TrustConversionStrip } from './components/TrustConversionStrip';
+import { PaymentMethodsBanner } from './components/PaymentMethodsBanner';
+import { getCartItemKey } from './lib/variants';
 import { sendWelcomeEmailOnce } from './lib/emailAutomation';
 import { ReviewsSection } from './components/ReviewsSection';
 import type { AdminDrawerTab } from './components/OrdersAdminDrawer';
@@ -401,6 +404,9 @@ function Storefront() {
                 : DEFAULT_STORE_SETTINGS.announcementText,
             paymentLinkUrl: data.paymentLinkUrl || '',
             contactPhone: data.contactPhone || DEFAULT_STORE_SETTINGS.contactPhone,
+            enabledPaymentMethods: Array.isArray(data.enabledPaymentMethods)
+              ? data.enabledPaymentMethods
+              : [],
           });
         }
       } catch (err) {
@@ -502,6 +508,18 @@ function Storefront() {
             tryOnRotationDeg:
               typeof data.tryOnRotationDeg === 'number'
                 ? data.tryOnRotationDeg
+                : undefined,
+            variantOptions: Array.isArray(data.variantOptions)
+              ? data.variantOptions
+              : undefined,
+            variants: Array.isArray(data.variants) ? data.variants : undefined,
+            packageContents:
+              typeof data.packageContents === 'string' && data.packageContents
+                ? data.packageContents
+                : undefined,
+            sizeGuideNote:
+              typeof data.sizeGuideNote === 'string' && data.sizeGuideNote
+                ? data.sizeGuideNote
                 : undefined,
           };
         });
@@ -667,30 +685,56 @@ function Storefront() {
     }
   };
 
-  const handleAddToBag = (product: Product, finish: string, quantity: number) => {
+  const handleAddToBag = (
+    product: Product,
+    finish: string,
+    quantity: number,
+    variantInfo?: VariantAddPayload
+  ) => {
+    const unitPrice =
+      typeof variantInfo?.unitPrice === 'number' && variantInfo.unitPrice > 0
+        ? variantInfo.unitPrice
+        : product.price;
+    const itemImage = variantInfo?.image || product.image;
+    const stockCap =
+      typeof variantInfo?.stockQty === 'number'
+        ? Math.max(1, Math.min(10, variantInfo.stockQty))
+        : typeof product.stockQty === 'number'
+          ? Math.max(1, Math.min(10, product.stockQty))
+          : 10;
+    const newItem: CartItem = {
+      productId: product.id,
+      productName: product.name,
+      finish,
+      unitPrice,
+      quantity: Math.min(stockCap, quantity),
+      image: itemImage,
+      ...(variantInfo?.variantId ? { variantId: variantInfo.variantId } : {}),
+      ...(variantInfo?.variantSku ? { variantSku: variantInfo.variantSku } : {}),
+      ...(variantInfo?.variantLabel ? { variantLabel: variantInfo.variantLabel } : {}),
+      ...(variantInfo?.selectedAttributes
+        ? { selectedAttributes: variantInfo.selectedAttributes }
+        : {}),
+      ...(typeof variantInfo?.stockQty === 'number'
+        ? { stockQty: variantInfo.stockQty }
+        : {}),
+    };
+    const newKey = getCartItemKey(newItem);
+
     setCartItems((prev) => {
-      const idx = prev.findIndex(
-        (i) => i.productId === product.id && i.finish === finish
-      );
+      const idx = prev.findIndex((i) => getCartItemKey(i) === newKey);
       if (idx >= 0) {
         const next = [...prev];
         next[idx] = {
           ...next[idx],
-          quantity: Math.min(10, next[idx].quantity + quantity),
+          unitPrice,
+          image: itemImage,
+          stockQty: variantInfo?.stockQty ?? next[idx].stockQty,
+          quantity: Math.min(stockCap, next[idx].quantity + quantity),
         };
         return next;
       }
-      return [
-        ...prev,
-        {
-          productId: product.id,
-          productName: product.name,
-          finish,
-          unitPrice: product.price,
-          quantity,
-          image: product.image,
-        },
-      ];
+      return [...prev, newItem];
     });
     showToast(`Added ${product.name} to bag`);
   };
@@ -723,44 +767,51 @@ function Storefront() {
     }));
   };
 
-  const handleBookNow = (product: Product, finish: string, quantity: number) => {
-    handleAddToBag(product, finish, quantity);
+  const handleBookNow = (
+    product: Product,
+    finish: string,
+    quantity: number,
+    variantInfo?: VariantAddPayload
+  ) => {
+    handleAddToBag(product, finish, quantity, variantInfo);
     setQuickBookProductId(product.id);
     setQuickBookFinish(finish);
     setSelectedProduct(null);
     openOrderPage();
   };
 
-  const handleUpdateQty = (productId: string, finish: string, delta: number) => {
-    const product = products.find((p) => p.id === productId);
-    const maxAllowed =
-      product && typeof product.stockQty === 'number'
-        ? Math.max(1, Math.min(10, product.stockQty))
-        : 10;
+  const handleUpdateQty = (itemKey: string, delta: number) => {
     setCartItems((prev) =>
       prev
-        .map((item) =>
-          item.productId === productId && item.finish === finish
-            ? { ...item, quantity: Math.min(maxAllowed, item.quantity + delta) }
-            : item
-        )
+        .map((item) => {
+          if (getCartItemKey(item) !== itemKey) return item;
+          const product = products.find((p) => p.id === item.productId);
+          const matchedVariant =
+            item.variantId && Array.isArray(product?.variants)
+              ? product?.variants.find((v) => v.id === item.variantId)
+              : undefined;
+          const rawStock = matchedVariant
+            ? matchedVariant.stockQty
+            : typeof item.stockQty === 'number'
+              ? item.stockQty
+              : product?.stockQty;
+          const maxAllowed =
+            typeof rawStock === 'number' ? Math.max(1, Math.min(10, rawStock)) : 10;
+          return { ...item, quantity: Math.min(maxAllowed, item.quantity + delta) };
+        })
         .filter((item) => item.quantity > 0)
     );
   };
 
-  const handleRemoveItem = (productId: string, finish: string) => {
-    setCartItems((prev) =>
-      prev.filter(
-        (item) => !(item.productId === productId && item.finish === finish)
-      )
-    );
+  const handleRemoveItem = (itemKey: string) => {
+    setCartItems((prev) => prev.filter((item) => getCartItemKey(item) !== itemKey));
   };
 
   const handleSaveForLater = (item: CartItem) => {
     setWishlistIds((prev) =>
       prev.includes(item.productId) ? prev : [item.productId, ...prev]
     );
-    handleRemoveItem(item.productId, item.finish);
+    handleRemoveItem(getCartItemKey(item));
     showToast(`Saved ${item.productName} to wishlist`);
   };
 
@@ -1521,6 +1572,9 @@ function Storefront() {
       </main>
 
       {/* Structured Luxury Maison Footer */}
+      <TrustConversionStrip onOpenPolicy={openPolicyTab} />
+      <PaymentMethodsBanner enabledMethods={storeSettings.enabledPaymentMethods} />
+
       <footer
         id="footer-contact"
         className="scroll-mt-16 bg-[#141311] text-[#C8C3B8] border-t border-white/10 px-6 sm:px-8 lg:px-12 py-14"
@@ -1833,11 +1887,16 @@ function Storefront() {
         allProducts={products}
         recentlyViewedIds={recentlyViewedIds}
         contactPhone={storeSettings.contactPhone}
+        enabledPaymentMethods={storeSettings.enabledPaymentMethods || []}
         wishlisted={selectedProduct ? wishlistIds.includes(selectedProduct.id) : false}
         onToggleWishlist={toggleWishlist}
         onSelectProduct={(next) => {
           setSelectedProduct(next);
           window.history.replaceState(null, '', `#product/${encodeURIComponent(next.id)}`);
+        }}
+        onOpenPolicy={(tab) => {
+          setSelectedProduct(null);
+          openPolicyTab(tab);
         }}
         onClose={() => {
           setSelectedProduct(null);
@@ -1963,6 +2022,7 @@ function Storefront() {
         open={bagOpen}
         items={cartItems}
         products={products}
+        enabledPaymentMethods={storeSettings.enabledPaymentMethods || []}
         onClose={() => setBagOpen(false)}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}

@@ -13,6 +13,62 @@ export interface ProductFinish {
   swatchHex: string;
 }
 
+export type RazorpayPaymentMethodKey =
+  | 'upi'
+  | 'visa'
+  | 'mastercard'
+  | 'rupay'
+  | 'wallets'
+  | 'netbanking';
+
+export const RAZORPAY_PAYMENT_METHODS: {
+  key: RazorpayPaymentMethodKey;
+  label: string;
+}[] = [
+  { key: 'upi', label: 'UPI' },
+  { key: 'visa', label: 'Visa' },
+  { key: 'mastercard', label: 'Mastercard' },
+  { key: 'rupay', label: 'RuPay' },
+  { key: 'wallets', label: 'Wallets' },
+  { key: 'netbanking', label: 'Netbanking' },
+];
+
+export type ProductVariantOptionType =
+  | 'color'
+  | 'size'
+  | 'finish'
+  | 'stone'
+  | 'design'
+  | 'custom';
+
+export interface ProductVariantOptionValue {
+  value: string;
+  label: string;
+  swatchHex?: string;
+  measurement?: string;
+  imageUrl?: string;
+}
+
+export interface ProductVariantOptionGroup {
+  id: string;
+  name: string;
+  type: ProductVariantOptionType;
+  values: ProductVariantOptionValue[];
+}
+
+export interface ProductVariant {
+  id: string;
+  sku: string;
+  attributes: Record<string, string>;
+  price?: number;
+  compareAtPrice?: number;
+  stockQty: number;
+  available: boolean;
+  imageUrl?: string;
+  weightGrams?: number;
+  dropLengthMm?: number;
+}
+
 export type ProductImageType =
   | 'main'
   | 'closeup'
@@ -95,6 +151,11 @@ export interface Product {
   tryOnAnchorY?: number;
   tryOnScale?: number;
   tryOnRotationDeg?: number;
+  // Flexible variant & product specification fields (all optional; never invented)
+  variantOptions?: ProductVariantOptionGroup[];
+  variants?: ProductVariant[];
+  packageContents?: string;
+  sizeGuideNote?: string;
 }
 
 export interface CartItem {
@@ -104,6 +165,11 @@ export interface CartItem {
   unitPrice: number;
   quantity: number;
   image: string;
+  variantId?: string;
+  variantSku?: string;
+  variantLabel?: string;
+  selectedAttributes?: Record<string, string>;
+  stockQty?: number;
 }
 
 export type OrderPaymentMethod = 'razorpay' | 'cod';
@@ -129,6 +195,10 @@ export interface OrderItemPayload {
   quantity: number;
   hsnCode?: string;
   gstRate?: number;
+  variantId?: string;
+  variantSku?: string;
+  variantLabel?: string;
+  selectedAttributes?: Record<string, string>;
 }
 
 export interface OrderRecord {
@@ -303,6 +373,8 @@ export interface InvoiceLineItem {
   productId: string;
   productName: string;
   finish: string;
+  variantSku?: string;
+  variantLabel?: string;
   hsnCode: string;
   quantity: number;
   unitPrice: number;
@@ -550,6 +622,7 @@ export interface StoreSettings {
   announcementText: string;
   paymentLinkUrl: string;
   contactPhone: string;
+  enabledPaymentMethods?: RazorpayPaymentMethodKey[];
   updatedBy?: string;
   updatedAt?: Timestamp | null;
 }
@@ -661,6 +734,8 @@ export function computeInvoiceBreakdown(params: {
       productId: item.productId,
       productName: item.productName,
       finish: item.finish,
+      ...(item.variantSku ? { variantSku: item.variantSku } : {}),
+      ...(item.variantLabel ? { variantLabel: item.variantLabel } : {}),
       hsnCode,
       quantity: item.quantity,
       unitPrice: item.unitPrice,

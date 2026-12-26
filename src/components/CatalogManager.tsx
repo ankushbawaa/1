@@ -22,11 +22,14 @@ import {
   ProductFinish,
   ProductImageMeta,
   ProductImageType,
+  ProductVariant,
+  ProductVariantOptionGroup,
   computeProductCompleteness,
   formatINR,
   getProductGalleryMeta,
 } from '../types';
 import { ResilientImage } from './ResilientImage';
+import { VariantOptionsEditor } from './VariantOptionsEditor';
 
 function isAllowedImageUrl(url: string): boolean {
   return (
@@ -148,6 +151,10 @@ export function CatalogManager({
   const [finishHex, setFinishHex] = useState('#8A6D3B');
   const [secondFinishLabel, setSecondFinishLabel] = useState('');
   const [secondFinishHex, setSecondFinishHex] = useState('#9C7A3C');
+  const [variantOptions, setVariantOptions] = useState<ProductVariantOptionGroup[]>([]);
+  const [variants, setVariants] = useState<ProductVariant[]>([]);
+  const [packageContents, setPackageContents] = useState('');
+  const [sizeGuideNote, setSizeGuideNote] = useState('');
 
   const [saving, setSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -192,6 +199,10 @@ export function CatalogManager({
     setFinishHex('#8A6D3B');
     setSecondFinishLabel('');
     setSecondFinishHex('#9C7A3C');
+    setVariantOptions([]);
+    setVariants([]);
+    setPackageContents('');
+    setSizeGuideNote('');
     setErrorMsg('');
   };
 
@@ -245,6 +256,10 @@ export function CatalogManager({
     setFinishHex(product.finishes[0]?.swatchHex || '#8A6D3B');
     setSecondFinishLabel(product.finishes[1]?.label || '');
     setSecondFinishHex(product.finishes[1]?.swatchHex || '#9C7A3C');
+    setVariantOptions(Array.isArray(product.variantOptions) ? product.variantOptions : []);
+    setVariants(Array.isArray(product.variants) ? product.variants : []);
+    setPackageContents(product.packageContents || '');
+    setSizeGuideNote(product.sizeGuideNote || '');
     setErrorMsg('');
     setSuccessMsg('');
     setShowForm(true);
@@ -467,6 +482,49 @@ export function CatalogManager({
       ...cleanGalleryItems,
     ];
 
+    const cleanVariantOptions: ProductVariantOptionGroup[] = variantOptions
+      .filter((g) => g.id && g.name.trim() && g.values.length > 0)
+      .slice(0, 4)
+      .map((g) => ({
+        id: g.id,
+        name: g.name.trim().slice(0, 40),
+        type: g.type,
+        values: g.values.slice(0, 12).map((v) => ({
+          value: v.value.trim().slice(0, 40),
+          label: v.label.trim().slice(0, 40),
+          ...(v.swatchHex && BLUEPRINT_LIMITS.swatchHexRegex.test(v.swatchHex)
+            ? { swatchHex: v.swatchHex }
+            : {}),
+          ...(v.measurement?.trim() ? { measurement: v.measurement.trim().slice(0, 32) } : {}),
+          ...(v.imageUrl && isAllowedImageUrl(v.imageUrl) ? { imageUrl: v.imageUrl } : {}),
+        })),
+      }));
+
+    const cleanVariants: ProductVariant[] =
+      cleanVariantOptions.length > 0
+        ? variants.slice(0, 30).map((v) => ({
+            id: v.id.slice(0, 48),
+            sku: (v.sku || '').trim().slice(0, 32),
+            attributes: v.attributes,
+            ...(typeof v.price === 'number' && v.price > 0 ? { price: v.price } : {}),
+            ...(typeof v.compareAtPrice === 'number' && v.compareAtPrice > 0
+              ? { compareAtPrice: v.compareAtPrice }
+              : {}),
+            stockQty: Math.max(0, Math.floor(Number(v.stockQty) || 0)),
+            available: v.available !== false,
+            ...(v.imageUrl && isAllowedImageUrl(v.imageUrl) ? { imageUrl: v.imageUrl } : {}),
+            ...(typeof v.weightGrams === 'number' && v.weightGrams > 0
+              ? { weightGrams: v.weightGrams }
+              : {}),
+            ...(typeof v.dropLengthMm === 'number' && v.dropLengthMm > 0
+              ? { dropLengthMm: v.dropLengthMm }
+              : {}),
+          }))
+        : [];
+
+    const cleanPackageContents = packageContents.trim().slice(0, 260);
+    const cleanSizeGuideNote = sizeGuideNote.trim().slice(0, 260);
+
     const targetId = editingId || slugifyId(cleanName);
     setSaving(true);
     try {
@@ -503,6 +561,10 @@ export function CatalogManager({
         careNote: cleanCare.slice(0, BLUEPRINT_LIMITS.productCareNoteMax),
         seoTitle: seoTitle.trim().slice(0, 120),
         seoDescription: seoDescription.trim().slice(0, 240),
+        packageContents: cleanPackageContents,
+        sizeGuideNote: cleanSizeGuideNote,
+        variantOptions: cleanVariantOptions,
+        variants: cleanVariants,
         finishes,
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
@@ -545,6 +607,10 @@ export function CatalogManager({
         seoTitle: seoTitle.trim() || undefined,
         seoDescription: seoDescription.trim() || undefined,
         finishes,
+        variantOptions: cleanVariantOptions.length > 0 ? cleanVariantOptions : undefined,
+        variants: cleanVariants.length > 0 ? cleanVariants : undefined,
+        packageContents: cleanPackageContents || undefined,
+        sizeGuideNote: cleanSizeGuideNote || undefined,
         tryOnEnabled: prevProduct?.tryOnEnabled,
         tryOnImage: prevProduct?.tryOnImage,
         tryOnLeftAsset: prevProduct?.tryOnLeftAsset,
@@ -1311,6 +1377,49 @@ export function CatalogManager({
               />
             </div>
           </div>
+
+          {/* Package Contents & Size Guide Note */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 border-t border-[#DDD8CF] pt-5">
+            <div>
+              <label className="block text-xs font-medium text-[#141311] mb-1">
+                Package Contents (optional)
+              </label>
+              <input
+                type="text"
+                maxLength={260}
+                value={packageContents}
+                onChange={(e) => setPackageContents(e.target.value)}
+                placeholder="e.g., 1 pair of jhumkas, suede storage pouch, care card"
+                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#141311] mb-1">
+                Size Guide Fit Note (optional)
+              </label>
+              <input
+                type="text"
+                maxLength={260}
+                value={sizeGuideNote}
+                onChange={(e) => setSizeGuideNote(e.target.value)}
+                placeholder="e.g., Lightweight hollow bell suitable for 6+ hour wear"
+                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Flexible Product Variants Editor */}
+          <VariantOptionsEditor
+            optionGroups={variantOptions}
+            variants={variants}
+            baseSku={sku || 'BC'}
+            basePrice={Number(price) || 0}
+            availableImages={Array.from(
+              new Set([image, ...galleryItems.map((g) => g.url)].filter(Boolean))
+            )}
+            onChangeGroups={setVariantOptions}
+            onChangeVariants={setVariants}
+          />
 
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
