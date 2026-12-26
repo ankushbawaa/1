@@ -1271,7 +1271,7 @@ function Storefront() {
                               </span>
                             ) : item.isSamplePreview ? (
                               <span className="text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 border border-[#D4AF37] bg-[#FDF8EC] text-[#8A6D3B] font-medium">
-                                AI Sample
+                               user stories
                               </span>
                             ) : null}
                           </div>
