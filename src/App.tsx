@@ -150,9 +150,31 @@ function resolvePolicyTabFromHash(hash: string): PolicyTab {
 function resolveProductIdFromHash(hash: string): string | null {
   const clean = hash.replace(/^#/, '');
   if (clean.toLowerCase().startsWith('product/')) {
-    return decodeURIComponent(clean.slice('product/'.length)).trim() || null;
+    const rawId = clean.slice('product/'.length).split('?')[0] || '';
+    return decodeURIComponent(rawId).trim() || null;
   }
   return null;
+}
+
+function resolveReviewDeepLinkFromHash(hash: string): {
+  reviewOrder?: string;
+  reviewName?: string;
+} | null {
+  const clean = hash.replace(/^#/, '');
+  const qIdx = clean.indexOf('?');
+  if (qIdx === -1) return null;
+  try {
+    const params = new URLSearchParams(clean.slice(qIdx + 1));
+    const reviewOrder = params.get('reviewOrder')?.trim().toUpperCase() || '';
+    const reviewName = params.get('name')?.trim() || '';
+    if (!reviewOrder && !reviewName) return null;
+    return {
+      reviewOrder: reviewOrder || undefined,
+      reviewName: reviewName || undefined,
+    };
+  } catch {
+    return null;
+  }
 }
 
 function Storefront() {
@@ -170,6 +192,10 @@ function Storefront() {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortBy, setSortBy] = useState<SortOption>('featured');
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null);
+  const [reviewDeepLink, setReviewDeepLink] = useState<{
+    reviewOrder?: string;
+    reviewName?: string;
+  } | null>(null);
   const [tryOnProduct, setTryOnProduct] = useState<Product | null>(null);
   const [activeFinishes, setActiveFinishes] = useState<Record<string, string>>(() =>
     Object.fromEntries(STARTER_PRODUCTS.map((p) => [p.id, p.finishes[0].label]))
@@ -312,9 +338,15 @@ function Storefront() {
     const syncFromHash = () => {
       const h = window.location.hash;
       const productId = resolveProductIdFromHash(h);
+      const deepLink = resolveReviewDeepLinkFromHash(h);
       if (productId) {
         const match = products.find((p) => p.id === productId);
-        if (match) setSelectedProduct(match);
+        if (match) {
+          setSelectedProduct(match);
+          setReviewDeepLink(deepLink);
+        }
+      } else {
+        setReviewDeepLink(null);
       }
       if (h.toLowerCase().startsWith('#policies')) {
         setPolicyTab(resolvePolicyTabFromHash(h));
@@ -1831,17 +1863,24 @@ function Storefront() {
           recentlyViewedIds={recentlyViewedIds}
           contactPhone={storeSettings.contactPhone}
           enabledPaymentMethods={storeSettings.enabledPaymentMethods || []}
+          user={user}
+          onSignIn={() => void handleSignIn()}
+          initialReviewOrder={reviewDeepLink?.reviewOrder}
+          initialReviewName={reviewDeepLink?.reviewName}
           wishlisted={selectedProduct ? wishlistIds.includes(selectedProduct.id) : false}
           onToggleWishlist={toggleWishlist}
           onSelectProduct={(next) => {
+            setReviewDeepLink(null);
             setSelectedProduct(next);
             window.history.replaceState(null, '', `#product/${encodeURIComponent(next.id)}`);
           }}
           onOpenPolicy={(tab) => {
+            setReviewDeepLink(null);
             setSelectedProduct(null);
             openPolicyTab(tab);
           }}
           onClose={() => {
+            setReviewDeepLink(null);
             setSelectedProduct(null);
             if (window.location.hash.toLowerCase().startsWith('#product/')) {
               window.history.replaceState(null, '', '#home');

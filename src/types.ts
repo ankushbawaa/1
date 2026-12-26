@@ -467,7 +467,12 @@ export interface OrderLookupRecord {
   updatedAt?: Timestamp | null;
 }
 
-export type CouponCampaignType = 'general' | 'retention_30d' | 'birthday_20' | 'manual';
+export type CouponCampaignType =
+  | 'general'
+  | 'retention_30d'
+  | 'birthday_20'
+  | 'review_reward'
+  | 'manual';
 export type CouponStatus = 'active' | 'redeemed' | 'expired' | 'paused';
 
 export interface CouponRecord {
@@ -493,11 +498,23 @@ export interface CouponRecord {
   redeemedOrderNumber?: string;
   redeemedByPaymentRef?: string;
   campaignRunKey?: string;
+  reviewOrderLookupKey?: string;
   updatedAt?: Timestamp | null;
 }
 
+export type ReviewLanguage =
+  | 'hinglish'
+  | 'indian_english'
+  | 'conversational_english'
+  | 'detailed_english'
+  | 'short_informal';
+
+export type ReviewModerationStatus = 'pending' | 'approved' | 'rejected' | 'reported';
+export type ReviewMediaModerationStatus = 'none' | 'pending' | 'approved' | 'rejected';
+
 export interface ReviewRecord {
   id: string;
+  customerId?: string;
   authorUid: string;
   authorName: string;
   productId: string;
@@ -506,12 +523,92 @@ export interface ReviewRecord {
   orderNumber?: string;
   orderLookupKey?: string;
   rating: number;
+  title?: string;
   comment: string;
+  reviewLanguage?: ReviewLanguage;
+  city?: string;
   photoUrl?: string;
+  mediaUrls?: string[];
+  mediaModerationStatus?: ReviewMediaModerationStatus;
+  moderationStatus?: ReviewModerationStatus;
   verifiedBuyer: boolean;
+  helpfulCount?: number;
+  reportedCount?: number;
+  lastReportReason?: string;
+  rewardCouponCode?: string;
+  moderatedBy?: string;
+  moderatedAtIso?: string;
   hidden?: boolean;
   createdAt: Timestamp | null;
+  /** Development-only marker for sample preview items; never persisted to Firestore. */
+  isSamplePreview?: boolean;
+  previewDateIso?: string;
 }
+
+export type ReviewCollectionStatus =
+  | 'pending'
+  | 'initial_sent'
+  | 'reminded'
+  | 'completed'
+  | 'opt_out'
+  | 'failed';
+
+export interface ReviewCollectionRequestRecord {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  orderLookupKey?: string;
+  customerId: string;
+  customerName: string;
+  customerEmail: string;
+  customerPhone: string;
+  primaryProductId: string;
+  primaryProductName: string;
+  productIds: string[];
+  directReviewUrl: string;
+  deliveredAtIso: string;
+  status: ReviewCollectionStatus;
+  initialSentAtIso?: string;
+  initialChannel?: 'whatsapp' | 'email' | 'both' | 'none';
+  initialDetail?: string;
+  reminderCount: number;
+  reminderSentAtIso?: string;
+  reminderChannel?: 'whatsapp' | 'email' | 'both' | 'none';
+  reminderDetail?: string;
+  respondedAtIso?: string;
+  reviewId?: string;
+  rewardCouponCode?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export interface ReviewCollectionSettings {
+  enabled: boolean;
+  preferredChannel: 'whatsapp_and_email' | 'email' | 'whatsapp';
+  reminderEnabled: boolean;
+  reminderDelayDays: number;
+  rewardEnabled: boolean;
+  rewardDiscountPercent: number;
+  rewardExpiryDays: number;
+  rewardMinSubtotal: number;
+  whatsappInitialTemplate: string;
+  whatsappReminderTemplate: string;
+  updatedBy?: string;
+  updatedAtIso?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export const DEFAULT_REVIEW_COLLECTION_SETTINGS: ReviewCollectionSettings = {
+  enabled: true,
+  preferredChannel: 'whatsapp_and_email',
+  reminderEnabled: true,
+  reminderDelayDays: 4,
+  rewardEnabled: true,
+  rewardDiscountPercent: 10,
+  rewardExpiryDays: 30,
+  rewardMinSubtotal: 0,
+  whatsappInitialTemplate: 'bawa_review_request',
+  whatsappReminderTemplate: 'bawa_review_reminder',
+};
 
 export type NotificationEventKey =
   | 'order_placed'
@@ -796,7 +893,9 @@ export const BLUEPRINT_LIMITS = {
   paymentLinkUrlMax: 300,
   contactPhoneMax: 20,
   authorName: { min: 2, max: 60 },
-  comment: { min: 5, max: 800 },
+  comment: { min: 5, max: 1500 },
+  reviewTitleMax: 120,
+  reviewCityMax: 60,
   customerName: { min: 2, max: 80 },
   customerEmailMax: 120,
   customerPhone: { min: 7, max: 20 },
@@ -1012,7 +1111,9 @@ export type EmailEventKey =
   | 'order_dispatched'
   | 'out_for_delivery'
   | 'order_delivered'
-  | 'feedback_followup';
+  | 'feedback_followup'
+  | 'review_request'
+  | 'review_reminder';
 
 export type EmailDeliveryStatus =
   | 'queued'
@@ -1107,6 +1208,16 @@ export const EMAIL_EVENT_LABELS: Record<EmailEventKey, { title: string; stageOrd
     title: 'Feedback Follow-Up (3-Day)',
     stageOrder: 9,
     description: 'Optional follow-up sent once after delivery if no feedback or complaint exists.',
+  },
+  review_request: {
+    title: 'Automated Product Review Request',
+    stageOrder: 10,
+    description: 'Sent upon delivery with direct product review link and genuine feedback reward note.',
+  },
+  review_reminder: {
+    title: 'Polite 1-Time Review Reminder',
+    stageOrder: 11,
+    description: 'Single polite reminder sent once if customer has not yet reviewed their delivered order.',
   },
 };
 
@@ -1276,6 +1387,38 @@ export const DEFAULT_EMAIL_AUTOMATION_SETTINGS: EmailAutomationSettings = {
         'Elegance in Every Detail.',
       ].join('\n'),
       ctaLabel: 'Share Your Feedback',
+    },
+    review_request: {
+      enabled: true,
+      subject: 'How did you find your Bawa & Co. piece? (#{{orderNumber}})',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Your handcrafted jewellery from order #{{orderNumber}} has reached you! We hope you love wearing it.',
+        '',
+        'We would love your honest review in English or Hinglish using the direct product link below (takes less than a minute, and you can also attach worn photographs).',
+        '',
+        'As a small token of gratitude, every verified customer review receives a personal appreciation code — regardless of star rating.',
+        '',
+        'With warmth,',
+        'Team Bawa & Co.',
+      ].join('\n'),
+      ctaLabel: 'Review Your Piece',
+    },
+    review_reminder: {
+      enabled: true,
+      subject: 'A gentle reminder to share your thoughts – Bawa & Co. #{{orderNumber}}',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Just a polite one-time note in case our earlier message slipped past your inbox.',
+        '',
+        'Whenever you have a minute, your genuine feedback on order #{{orderNumber}} helps our artisans and fellow shoppers choose with confidence — with an instant thank-you voucher for every verified review.',
+        '',
+        'With love,',
+        'Team Bawa & Co.',
+      ].join('\n'),
+      ctaLabel: 'Leave Honest Review',
     },
   },
 };

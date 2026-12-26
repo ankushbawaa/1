@@ -1,16 +1,22 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { User } from 'firebase/auth';
 import {
+  BadgeCheck,
   Camera,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Flag,
   Gift,
   Heart,
   ImagePlus,
+  Loader2,
   MessageCircle,
   Minus,
   Plus,
   RotateCcw,
-  Ruler,
   Shield as ShieldCheck,
   Share2,
   Sparkles,
@@ -20,18 +26,57 @@ import {
   X,
   ZoomIn,
 } from 'lucide-react';
-import { addDoc, collection, getDocs, query, serverTimestamp, where } from 'firebase/firestore';
-import { db } from '../lib/firebase';
+import {
+  addDoc,
+  collection,
+  doc,
+  DocumentData,
+  getDoc,
+  QueryDocumentSnapshot,
+  serverTimestamp,
+  setDoc,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import { computeOrderLookupKey, readLocalGuestOrders } from '../lib/crypto';
+import { claimReviewGratitudeReward } from '../lib/reviewCollection';
+import {
+  analyzeReviewThemes,
+  assessReviewContent,
+  computeMetricsFromLoadedReviews,
+  detectReviewLanguage,
+  fetchReviewMetricsFromServer,
+  fetchReviewPage,
+  formatReviewCountIndian,
+  formatReviewDisplayDate,
+  getDevSampleReviews,
+  getHelpfulVotedIds,
+  getReportedReviewIds,
+  getReviewMediaUrls,
+  incrementReviewHelpfulVote,
+  isDuplicateReviewText,
+  markHelpfulVotedLocally,
+  MIN_REVIEWS_FOR_AI_SUMMARY,
+  recordReviewSubmitCooldown,
+  REVIEW_LANGUAGE_LABELS,
+  ReviewMetrics,
+  ReviewSortOption,
+  sortAndFilterReviewsInMemory,
+  submitReviewReport,
+  TARGET_BENCHMARK_RATING,
+  validateReviewSubmission,
+} from '../lib/reviews';
 import { buildWhatsAppUrl } from '../data/products';
 import { findBuiltinByPin } from '../data/indiaLocations';
 import {
   BLUEPRINT_LIMITS,
   FREE_SHIPPING_THRESHOLD,
-  GIFT_PACK_FEE,
   IMAGE_TYPE_LABELS,
+  OrderLookupRecord,
   PolicyTab,
   Product,
   RazorpayPaymentMethodKey,
+  ReviewLanguage,
+  ReviewModerationStatus,
   ReviewRecord,
   STANDARD_SHIPPING_FEE,
   formatINR,
@@ -66,6 +111,10 @@ interface ProductDetailModalProps {
   recentlyViewedIds?: string[];
   contactPhone: string;
   enabledPaymentMethods?: RazorpayPaymentMethodKey[];
+  user?: User | null;
+  onSignIn?: () => void;
+  initialReviewOrder?: string;
+  initialReviewName?: string;
   wishlisted: boolean;
   onToggleWishlist: (productId: string) => void;
   onSelectProduct?: (product: Product) => void;
@@ -90,67 +139,16 @@ const METRO_PREFIXES = new Set([
   '110', '400', '560', '600', '500', '700', '411', '380', '160', '143', '302',
 ]);
 
-function safeToMillis(ts: any): number {
-  if (!ts) return 0;
-  if (typeof ts.toMillis === 'function') {
-    try { return ts.toMillis(); } catch { return 0; }
-  }
-  if (typeof ts.seconds === 'number') return ts.seconds * 1000;
-  if (ts instanceof Date) return ts.getTime();
-  if (typeof ts === 'number') return ts;
-  if (typeof ts === 'string') {
-    const t = Date.parse(ts);
-    return isNaN(t) ? 0 : t;
-  }
-  return 0;
-}
-
-function safeFormatDate(ts: any): string {
-  if (!ts) return 'Recently';
-  try {
-    if (typeof ts.toDate === 'function') {
-      return ts.toDate().toLocaleDateString('en-IN', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      });
-    }
-    if (typeof ts.seconds === 'number') {
-      return new Date(ts.seconds * 1000).toLocaleDateString('en-IN', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      });
-    }
-    if (ts instanceof Date) {
-      return ts.toLocaleDateString('en-IN', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric',
-      });
-    }
-    if (typeof ts === 'number' || typeof ts === 'string') {
-      const d = new Date(ts);
-      if (!isNaN(d.getTime())) {
-        return d.toLocaleDateString('en-IN', {
-          day: 'numeric',
-          month: 'short',
-          year: 'numeric',
-        });
-      }
-    }
-  } catch {
-    // fallback
-  }
-  return 'Recently';
-}
-
 export function ProductDetailModal({
   product,
   allProducts = [],
   recentlyViewedIds = [],
   contactPhone,
   enabledPaymentMethods = [],
+  user = null,
+  onSignIn,
+  initialReviewOrder,
+  initialReviewName,
   wishlisted,
   onToggleWishlist,
   onSelectProduct,
@@ -170,28 +168,77 @@ export function ProductDetailModal({
   const [justAdded, setJustAdded] = useState(false);
   const [selectionWarning, setSelectionWarning] = useState('');
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
-  const [productReviews, setProductReviews] = useState<ReviewRecord[]>([]);
-  const [reviewsLoaded, setReviewsLoaded] = useState(false);
 
-  const [reviewSort, setReviewSort] = useState<'recent' | 'helpful' | 'highest' | 'lowest'>('recent');
+  // Scalable product review state
+  const [productReviews, setProductReviews] = useState<ReviewRecord[]>([]);
+  const [serverMetrics, setServerMetrics] = useState<ReviewMetrics>({
+    totalCount: 0,
+    averageRating: 0,
+    verifiedCount: 0,
+    distribution: [5, 4, 3, 2, 1].map((star) => ({ star, count: 0, pct: 0 })),
+  });
+  const [reviewsLoaded, setReviewsLoaded] = useState(false);
+  const [loadingMoreReviews, setLoadingMoreReviews] = useState(false);
+  const [hasMoreReviews, setHasMoreReviews] = useState(false);
+  const [reviewsCursor, setReviewsCursor] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [usedFallbackPagination, setUsedFallbackPagination] = useState(false);
+
+  const [reviewSort, setReviewSort] = useState<ReviewSortOption>('recent');
   const [ratingFilter, setRatingFilter] = useState<number | null>(null);
-  const [helpfulVotes, setHelpfulVotes] = useState<Record<string, number>>({});
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [withPhotosOnly, setWithPhotosOnly] = useState(false);
+  const [languageFilter, setLanguageFilter] = useState<ReviewLanguage | 'all'>('all');
+  const [selectedTopicId, setSelectedTopicId] = useState<string | null>(null);
+
+  const [votedReviewIds, setVotedReviewIds] = useState<Set<string>>(() => getHelpfulVotedIds());
+  const [reportedReviewIds, setReportedReviewIds] = useState<Set<string>>(() =>
+    getReportedReviewIds()
+  );
+  const [reportingReviewId, setReportingReviewId] = useState<string | null>(null);
+  const [devPreviewVotes, setDevPreviewVotes] = useState<Record<string, number>>({});
+  const [devSampleMode, setDevSampleMode] = useState(false);
+
+  // Write a Product Review state
   const [writeReviewOpen, setWriteReviewOpen] = useState(false);
   const [newRating, setNewRating] = useState(5);
   const [newAuthor, setNewAuthor] = useState('');
+  const [newCity, setNewCity] = useState('');
+  const [newTitle, setNewTitle] = useState('');
   const [newComment, setNewComment] = useState('');
-  const [newPhotoUrl, setNewPhotoUrl] = useState('');
+  const [newMediaUrls, setNewMediaUrls] = useState<string[]>([]);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewError, setReviewError] = useState('');
   const [reviewSuccess, setReviewSuccess] = useState('');
+  const [rewardClaimed, setRewardClaimed] = useState<{
+    code: string;
+    discountPercent: number;
+    expiresAtIso: string;
+  } | null>(null);
+  const [rewardCopied, setRewardCopied] = useState(false);
   const [lightboxPhoto, setLightboxPhoto] = useState<string | null>(null);
+
+  // Order lookup verification for genuine Verified Buyer badge inside PDP
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const [verifyOrderNum, setVerifyOrderNum] = useState('');
+  const [verifyPhone, setVerifyPhone] = useState('');
+  const [verifyingOrder, setVerifyingOrder] = useState(false);
+  const [verifyError, setVerifyError] = useState('');
+  const [verifiedOrderMatch, setVerifiedOrderMatch] = useState<{
+    orderId: string;
+    orderNumber: string;
+    orderLookupKey: string;
+    productIds: string[];
+    customerName: string;
+  } | null>(null);
 
   const pinchStartDistRef = useRef<number | null>(null);
   const pinchStartScaleRef = useRef(1);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const variantSectionRef = useRef<HTMLDivElement>(null);
   const reviewFileRef = useRef<HTMLInputElement>(null);
+  const pdpPhotoCarouselRef = useRef<HTMLDivElement>(null);
+  const reviewsSectionRef = useRef<HTMLElement>(null);
 
   const galleryMeta = useMemo(() => {
     if (!product) return [];
@@ -223,6 +270,22 @@ export function ProductDetailModal({
   }, [product]);
 
   useEffect(() => {
+    if (user?.displayName && !newAuthor) {
+      setNewAuthor(
+        user.displayName.replace(/[^a-zA-Z.\s]/g, '').replace(/\s{2,}/g, ' ').trim()
+      );
+    }
+  }, [user, newAuthor]);
+
+  useEffect(() => {
+    const locals = readLocalGuestOrders();
+    if (locals.length > 0 && !verifyOrderNum && !verifyPhone) {
+      setVerifyOrderNum(locals[0].orderNumber);
+      setVerifyPhone(locals[0].phone10);
+    }
+  }, [verifyOrderNum, verifyPhone]);
+
+  useEffect(() => {
     if (product) {
       try {
         setSelectedAttributes(getInitialSelectedAttributes(product));
@@ -238,47 +301,78 @@ export function ProductDetailModal({
       setSelectionWarning('');
       setSizeGuideOpen(false);
       setRatingFilter(null);
-      setWriteReviewOpen(false);
+      setVerifiedOnly(false);
+      setWithPhotosOnly(false);
+      setLanguageFilter('all');
+      setSelectedTopicId(null);
+      setNewTitle('');
       setNewComment('');
-      setNewPhotoUrl('');
+      setNewMediaUrls([]);
       setReviewError('');
       setReviewSuccess('');
-      try {
-        scrollContainerRef.current?.scrollTo({ top: 0 });
-      } catch {
-        // Safe fallback for browsers/environments
+      setRewardClaimed(null);
+      setRewardCopied(false);
+      setReportingReviewId(null);
+
+      if (initialReviewOrder || initialReviewName) {
+        if (initialReviewOrder) {
+          setVerifyOrderNum(initialReviewOrder.toUpperCase());
+          setVerifyOpen(true);
+        }
+        if (initialReviewName) {
+          const cleanCust = initialReviewName
+            .replace(/[^a-zA-Z.\s]/g, '')
+            .replace(/\s{2,}/g, ' ')
+            .trim();
+          if (cleanCust.length >= 2) setNewAuthor(cleanCust);
+        }
+        setWriteReviewOpen(true);
+        window.setTimeout(() => {
+          reviewsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 220);
+      } else {
+        setWriteReviewOpen(false);
+        try {
+          scrollContainerRef.current?.scrollTo({ top: 0 });
+        } catch {
+          // Safe fallback for browsers/environments
+        }
       }
     }
-  }, [product]);
+  }, [product, initialReviewOrder, initialReviewName]);
+
+  const loadProductReviewsData = useCallback(async () => {
+    if (!product) return;
+    setReviewsLoaded(false);
+    try {
+      const [metricsRes, pageRes] = await Promise.all([
+        fetchReviewMetricsFromServer(product.id),
+        fetchReviewPage({
+          productId: product.id,
+          ratingFilter,
+          verifiedOnly,
+          languageFilter,
+          sortBy: reviewSort,
+          pageSize: 6,
+          includeHidden: false,
+        }),
+      ]);
+      setServerMetrics(metricsRes);
+      setProductReviews(pageRes.items);
+      setReviewsCursor(pageRes.lastDoc);
+      setHasMoreReviews(pageRes.hasMore);
+      setUsedFallbackPagination(Boolean(pageRes.usedFallbackSort));
+    } catch {
+      setProductReviews([]);
+    } finally {
+      setReviewsLoaded(true);
+    }
+  }, [product, ratingFilter, verifiedOnly, languageFilter, reviewSort]);
 
   useEffect(() => {
     if (!product) return;
-    let cancelled = false;
-    setReviewsLoaded(false);
-    setProductReviews([]);
-    (async () => {
-      try {
-        const q = query(
-          collection(db, 'reviews'),
-          where('productId', '==', product.id)
-        );
-        const snap = await getDocs(q);
-        if (cancelled) return;
-        const rows = snap.docs
-          .map((d) => ({ id: d.id, ...(d.data() as Omit<ReviewRecord, 'id'>) }))
-          .filter((r) => r && !r.hidden)
-          .sort((a, b) => safeToMillis(b.createdAt) - safeToMillis(a.createdAt));
-        setProductReviews(rows);
-      } catch {
-        if (!cancelled) setProductReviews([]);
-      } finally {
-        if (!cancelled) setReviewsLoaded(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [product]);
+    void loadProductReviewsData();
+  }, [product, loadProductReviewsData]);
 
   const variantState = useMemo(() => {
     if (!product) return null;
@@ -347,58 +441,67 @@ export function ProductDetailModal({
     return { similar, youMayAlsoLike, paired, recent };
   }, [product, allProducts, recentlyViewedIds]);
 
-  const reviewCount = Array.isArray(productReviews) ? productReviews.length : 0;
-  const rawAvg =
-    reviewCount > 0
-      ? productReviews.reduce((sum, r) => sum + (Number(r?.rating) || 0), 0) / reviewCount
-      : 4.9;
-  const averageRating = isNaN(rawAvg) || rawAvg <= 0 ? 4.9 : rawAvg;
+  const isShowingDevPreview = Boolean(import.meta.env?.DEV && devSampleMode);
 
-  const reviewStats = useMemo(() => {
-    if (reviewCount === 0) {
-      return {
-        distribution: [5, 4, 3, 2, 1].map((star) => ({ star, count: 0, pct: 0 })),
-      };
+  const activeSourceReviews = useMemo(() => {
+    if (!product) return [];
+    if (isShowingDevPreview) {
+      return getDevSampleReviews(allProducts, product);
     }
-    const distribution = [5, 4, 3, 2, 1].map((star) => {
-      const count = (productReviews || []).filter(
-        (r) => Math.round(Number(r?.rating) || 0) === star
-      ).length;
-      return {
-        star,
-        count,
-        pct: reviewCount > 0 ? Math.round((count / reviewCount) * 100) : 0,
-      };
-    });
-    return { distribution };
-  }, [productReviews, reviewCount]);
+    return productReviews;
+  }, [product, isShowingDevPreview, allProducts, productReviews]);
+
+  const effectiveMetrics: ReviewMetrics = useMemo(() => {
+    if (isShowingDevPreview) {
+      return computeMetricsFromLoadedReviews(activeSourceReviews);
+    }
+    return serverMetrics;
+  }, [isShowingDevPreview, activeSourceReviews, serverMetrics]);
+
+  const reviewCount = effectiveMetrics.totalCount;
+  const averageRating = effectiveMetrics.averageRating;
+
+  const themeSummary = useMemo(() => {
+    return analyzeReviewThemes(activeSourceReviews);
+  }, [activeSourceReviews]);
+
+  const selectedTopicKeywords = useMemo(() => {
+    if (!selectedTopicId) return null;
+    const found = themeSummary.topics.find((t) => t.id === selectedTopicId);
+    return found ? found.keywords : null;
+  }, [selectedTopicId, themeSummary.topics]);
 
   const filteredSortedReviews = useMemo(() => {
-    let list = [...(productReviews || [])];
-    if (ratingFilter !== null) {
-      list = list.filter((r) => Math.round(Number(r?.rating) || 0) === ratingFilter);
-    }
-    switch (reviewSort) {
-      case 'highest':
-        list.sort((a, b) => (Number(b?.rating) || 0) - (Number(a?.rating) || 0));
-        break;
-      case 'lowest':
-        list.sort((a, b) => (Number(a?.rating) || 0) - (Number(b?.rating) || 0));
-        break;
-      case 'helpful':
-        list.sort((a, b) => (helpfulVotes[b?.id] || 0) - (helpfulVotes[a?.id] || 0));
-        break;
-      case 'recent':
-      default:
-        list.sort((a, b) => safeToMillis(b?.createdAt) - safeToMillis(a?.createdAt));
-        break;
-    }
-    return list;
-  }, [productReviews, ratingFilter, reviewSort, helpfulVotes]);
+    return sortAndFilterReviewsInMemory(activeSourceReviews, {
+      productId: product?.id,
+      ratingFilter,
+      verifiedOnly,
+      withPhotosOnly,
+      languageFilter,
+      topicKeywords: selectedTopicKeywords,
+      sortBy: reviewSort,
+    });
+  }, [
+    activeSourceReviews,
+    product?.id,
+    ratingFilter,
+    verifiedOnly,
+    withPhotosOnly,
+    languageFilter,
+    selectedTopicKeywords,
+    reviewSort,
+  ]);
 
-  const customerPhotos = useMemo(() => {
-    return (productReviews || []).filter((r) => Boolean(r?.photoUrl));
-  }, [productReviews]);
+  const customerPhotoItems = useMemo(() => {
+    const out: Array<{ key: string; url: string; review: ReviewRecord }> = [];
+    for (const r of activeSourceReviews || []) {
+      const urls = getReviewMediaUrls(r);
+      urls.forEach((url, idx) => {
+        out.push({ key: `${r.id}_${idx}`, url, review: r });
+      });
+    }
+    return out;
+  }, [activeSourceReviews]);
 
   if (!product || !variantState) return null;
 
@@ -560,36 +663,192 @@ export function ProductDetailModal({
     }
   };
 
-  const handleReviewPhotoUpload = async (file: File | undefined) => {
-    if (!file) return;
-    setReviewError('');
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
-      setReviewError('Please upload a JPG, PNG, or WebP photo.');
+  const handleVerifyOrderPurchase = async () => {
+    setVerifyError('');
+    setVerifiedOrderMatch(null);
+    const cleanOrder = verifyOrderNum.trim().toUpperCase();
+    let digits = verifyPhone.replace(/\D/g, '');
+    if (digits.length > 10 && digits.startsWith('91')) digits = digits.slice(2);
+    const phone10 = digits.slice(0, 10);
+
+    if (!BLUEPRINT_LIMITS.orderNumberRegex.test(cleanOrder)) {
+      setVerifyError('Order ID must follow the format BC-123456.');
       return;
     }
-    if (file.size > 3 * 1024 * 1024) {
-      setReviewError('Photo must be under 3 MB.');
+    if (phone10.length !== 10) {
+      setVerifyError('Enter the 10-digit mobile number used on your order.');
       return;
     }
-    setUploadingPhoto(true);
+
+    setVerifyingOrder(true);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result || ''));
-        reader.onerror = () => reject(new Error('Failed to read file'));
-        reader.readAsDataURL(file);
-      });
-      const res = await fetch('/api/uploads/image', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dataUrl }),
-      });
-      const json = (await res.json()) as { url?: string; error?: string };
-      if (!res.ok || !json.url) {
-        setReviewError(json.error || 'Could not upload photo.');
+      const lookupKey = await computeOrderLookupKey(cleanOrder, phone10);
+      const snap = await getDoc(doc(db, 'orderLookups', lookupKey));
+      if (!snap.exists()) {
+        setVerifyError('No matching order found for this Order ID and mobile number.');
         return;
       }
-      setNewPhotoUrl(json.url);
+      const data = snap.data() as OrderLookupRecord;
+      if (data.status === 'cancelled') {
+        setVerifyError('Cancelled orders are not eligible for a Verified Buyer review.');
+        return;
+      }
+      if (data.returnStatus === 'refunded') {
+        setVerifyError('Refunded orders are not eligible for a Verified Buyer review.');
+        return;
+      }
+      if (data.status !== 'delivered') {
+        setVerifyError(
+          `Your order is currently "${data.status.replace(/_/g, ' ')}". Verified Buyer reviews unlock once delivered.`
+        );
+        return;
+      }
+      const productIds = Array.from(new Set(data.items.map((i) => i.productId)));
+      if (!productIds.includes(product.id)) {
+        setVerifyError(`Order ${data.orderNumber} does not include ${product.name}.`);
+        return;
+      }
+      setVerifiedOrderMatch({
+        orderId: data.orderId,
+        orderNumber: data.orderNumber,
+        orderLookupKey: lookupKey,
+        productIds,
+        customerName: data.customerName,
+      });
+      if (!newAuthor.trim() && data.customerName) {
+        const cleanCust = data.customerName
+          .replace(/[^a-zA-Z.\s]/g, '')
+          .replace(/\s{2,}/g, ' ')
+          .trim();
+        if (cleanCust.length >= 2) setNewAuthor(cleanCust);
+      }
+      if (!newCity.trim() && data.city) {
+        setNewCity(data.city.trim().slice(0, BLUEPRINT_LIMITS.reviewCityMax));
+      }
+    } catch {
+      setVerifyError('Could not verify your order right now.');
+    } finally {
+      setVerifyingOrder(false);
+    }
+  };
+
+  const selectedProductIsVerified = Boolean(
+    verifiedOrderMatch && verifiedOrderMatch.productIds.includes(product.id)
+  );
+
+  const handleLoadMoreReviews = async () => {
+    if (!hasMoreReviews || loadingMoreReviews || !reviewsCursor) return;
+    setLoadingMoreReviews(true);
+    try {
+      const next = await fetchReviewPage({
+        productId: product.id,
+        ratingFilter,
+        verifiedOnly,
+        languageFilter,
+        sortBy: reviewSort,
+        pageSize: 6,
+        cursor: reviewsCursor,
+        includeHidden: false,
+      });
+      setProductReviews((prev) => {
+        const seen = new Set(prev.map((r) => r.id));
+        const merged = [...prev];
+        for (const item of next.items) {
+          if (!seen.has(item.id)) merged.push(item);
+        }
+        return merged;
+      });
+      setReviewsCursor(next.lastDoc);
+      setHasMoreReviews(next.hasMore);
+    } catch (err) {
+      console.error('Could not load additional reviews:', err);
+    } finally {
+      setLoadingMoreReviews(false);
+    }
+  };
+
+  const handleHelpfulVote = async (rev: ReviewRecord) => {
+    if (votedReviewIds.has(rev.id)) return;
+    if (rev.isSamplePreview) {
+      markHelpfulVotedLocally(rev.id);
+      setVotedReviewIds(getHelpfulVotedIds());
+      setDevPreviewVotes((prev) => ({ ...prev, [rev.id]: (prev[rev.id] || 0) + 1 }));
+      return;
+    }
+    markHelpfulVotedLocally(rev.id);
+    setVotedReviewIds(getHelpfulVotedIds());
+    setProductReviews((prev) =>
+      prev.map((r) =>
+        r.id === rev.id ? { ...r, helpfulCount: (Number(r.helpfulCount) || 0) + 1 } : r
+      )
+    );
+    await incrementReviewHelpfulVote(rev.id);
+  };
+
+  const handleReportReview = async (rev: ReviewRecord, reason: string) => {
+    if (rev.isSamplePreview || reportedReviewIds.has(rev.id)) return;
+    setReportingReviewId(null);
+    await submitReviewReport(rev.id, reason);
+    setReportedReviewIds(getReportedReviewIds());
+    setProductReviews((prev) =>
+      prev.map((r) =>
+        r.id === rev.id
+          ? {
+              ...r,
+              reportedCount: (Number(r.reportedCount) || 0) + 1,
+              lastReportReason: reason,
+              moderationStatus: 'reported',
+            }
+          : r
+      )
+    );
+  };
+
+  const handleReviewPhotoUpload = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    setReviewError('');
+    const remainingSlots = 4 - newMediaUrls.length;
+    if (remainingSlots <= 0) {
+      setReviewError('Maximum 4 photos can be attached to a review.');
+      return;
+    }
+    const queue = Array.from(files).slice(0, remainingSlots);
+    for (const file of queue) {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        setReviewError('Please upload JPG, PNG, or WebP photos only.');
+        return;
+      }
+      if (file.size > 3 * 1024 * 1024) {
+        setReviewError('Each photo must be under 3 MB.');
+        return;
+      }
+    }
+
+    setUploadingPhoto(true);
+    try {
+      const uploaded: string[] = [];
+      for (const file of queue) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result || ''));
+          reader.onerror = () => reject(new Error('Failed to read file'));
+          reader.readAsDataURL(file);
+        });
+        const res = await fetch('/api/uploads/image', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dataUrl }),
+        });
+        const json = (await res.json()) as { url?: string; error?: string };
+        if (!res.ok || !json.url) {
+          setReviewError(json.error || 'Could not upload photo.');
+          continue;
+        }
+        uploaded.push(json.url);
+      }
+      if (uploaded.length > 0) {
+        setNewMediaUrls((prev) => Array.from(new Set([...prev, ...uploaded])).slice(0, 4));
+      }
     } catch {
       setReviewError('Could not upload photo right now.');
     } finally {
@@ -602,65 +861,184 @@ export function ProductDetailModal({
     setReviewError('');
     setReviewSuccess('');
 
+    if (!selectedProductIsVerified && !user) {
+      if (onSignIn) {
+        onSignIn();
+      } else {
+        setReviewError('Please verify your delivered order above or sign in to submit a review.');
+      }
+      return;
+    }
+
+    const validation = validateReviewSubmission({
+      authorName: newAuthor,
+      title: newTitle,
+      comment: newComment,
+      city: newCity,
+      requireCooldownCheck: !selectedProductIsVerified,
+    });
+    if (!validation.ok) {
+      setReviewError(validation.error);
+      return;
+    }
+
     const cleanName = newAuthor.trim();
+    const cleanTitle = newTitle.trim();
     const cleanComment = newComment.trim();
+    const cleanCity = newCity.trim();
 
     if (
-      cleanName.length < BLUEPRINT_LIMITS.authorName.min ||
-      cleanName.length > BLUEPRINT_LIMITS.authorName.max ||
-      !/^[A-Za-z]+(?: [A-Za-z]+)*$/.test(cleanName)
+      isDuplicateReviewText(
+        cleanComment,
+        productReviews.map((r) => r.comment)
+      )
     ) {
-      setReviewError('Name must contain letters only (2 to 60 characters).');
+      setReviewError('A very similar review was already submitted recently.');
       return;
     }
-    if (
-      cleanComment.length < BLUEPRINT_LIMITS.comment.min ||
-      cleanComment.length > BLUEPRINT_LIMITS.comment.max
-    ) {
-      setReviewError('Please write at least 5 characters of feedback.');
-      return;
-    }
+
+    const holdCheck = assessReviewContent({ title: cleanTitle, comment: cleanComment });
+    const detectedLanguage = detectReviewLanguage(`${cleanTitle} ${cleanComment}`.trim());
 
     setSubmittingReview(true);
+    setRewardClaimed(null);
+    setRewardCopied(false);
     try {
-      const payload: Record<string, unknown> = {
-        authorUid: 'shopper',
-        authorName: cleanName,
-        productId: product.id,
-        productName: product.name,
-        rating: Math.round(newRating),
-        comment: cleanComment,
-        verifiedBuyer: true,
-        hidden: false,
-        createdAt: serverTimestamp(),
-      };
-      if (newPhotoUrl) payload.photoUrl = newPhotoUrl;
+      if (selectedProductIsVerified && verifiedOrderMatch) {
+        const reviewDocId = `${verifiedOrderMatch.orderLookupKey}_${product.id}`;
+        const existingSnap = await getDoc(doc(db, 'reviews', reviewDocId));
+        if (existingSnap.exists()) {
+          setReviewError(
+            `You have already submitted a Verified Buyer review for ${product.name} on order ${verifiedOrderMatch.orderNumber}.`
+          );
+          return;
+        }
 
-      const ref = await addDoc(collection(db, 'reviews'), payload);
-      const optimistic: ReviewRecord = {
-        id: ref.id,
-        authorUid: 'shopper',
-        authorName: cleanName,
-        productId: product.id,
-        productName: product.name,
-        rating: Math.round(newRating),
-        comment: cleanComment,
-        photoUrl: newPhotoUrl || undefined,
-        verifiedBuyer: true,
-        hidden: false,
-        createdAt: null,
-      };
-      setProductReviews((prev) => [optimistic, ...prev]);
-      setNewComment('');
-      setNewPhotoUrl('');
-      setNewRating(5);
-      setReviewSuccess('Thank you! Your review has been published.');
-      window.setTimeout(() => {
-        setWriteReviewOpen(false);
-        setReviewSuccess('');
-      }, 1600);
-    } catch {
+        const modStatus: ReviewModerationStatus = holdCheck.holdForModeration
+          ? 'pending'
+          : 'approved';
+        const mediaModStatus =
+          newMediaUrls.length > 0 ? (holdCheck.holdForModeration ? 'pending' : 'approved') : 'none';
+
+        const payload: Record<string, unknown> = {
+          customerId: user ? user.uid : `guest_${verifiedOrderMatch.orderNumber}`,
+          authorUid: user ? user.uid : 'guest',
+          authorName: cleanName,
+          productId: product.id,
+          productName: product.name,
+          orderId: verifiedOrderMatch.orderId,
+          orderNumber: verifiedOrderMatch.orderNumber,
+          orderLookupKey: verifiedOrderMatch.orderLookupKey,
+          rating: Math.round(newRating),
+          comment: cleanComment,
+          reviewLanguage: detectedLanguage,
+          mediaModerationStatus: mediaModStatus,
+          moderationStatus: modStatus,
+          verifiedBuyer: true,
+          helpfulCount: 0,
+          reportedCount: 0,
+          hidden: false,
+          createdAt: serverTimestamp(),
+        };
+        if (cleanTitle) payload.title = cleanTitle;
+        if (cleanCity) payload.city = cleanCity;
+        if (newMediaUrls.length > 0) {
+          payload.mediaUrls = newMediaUrls;
+          payload.photoUrl = newMediaUrls[0];
+        }
+
+        await setDoc(doc(db, 'reviews', reviewDocId), payload);
+
+        const reward = await claimReviewGratitudeReward({
+          orderNumber: verifiedOrderMatch.orderNumber,
+          orderLookupKey: verifiedOrderMatch.orderLookupKey,
+          customerUid: user ? user.uid : `guest_${verifiedOrderMatch.orderNumber}`,
+          customerName: cleanName,
+          reviewId: reviewDocId,
+        });
+        if (reward) {
+          setRewardClaimed(reward);
+        }
+
+        if (modStatus === 'approved') {
+          const optimistic: ReviewRecord = {
+            id: reviewDocId,
+            customerId: user ? user.uid : `guest_${verifiedOrderMatch.orderNumber}`,
+            authorUid: user ? user.uid : 'guest',
+            authorName: cleanName,
+            productId: product.id,
+            productName: product.name,
+            orderId: verifiedOrderMatch.orderId,
+            orderNumber: verifiedOrderMatch.orderNumber,
+            orderLookupKey: verifiedOrderMatch.orderLookupKey,
+            rating: Math.round(newRating),
+            title: cleanTitle || undefined,
+            comment: cleanComment,
+            reviewLanguage: detectedLanguage,
+            city: cleanCity || undefined,
+            photoUrl: newMediaUrls[0] || undefined,
+            mediaUrls: newMediaUrls.length > 0 ? newMediaUrls : undefined,
+            mediaModerationStatus: mediaModStatus,
+            moderationStatus: modStatus,
+            rewardCouponCode: reward?.code,
+            verifiedBuyer: true,
+            helpfulCount: 0,
+            reportedCount: 0,
+            hidden: false,
+            createdAt: null,
+          };
+          setProductReviews((prev) => [optimistic, ...prev]);
+          setReviewSuccess('Thank you! Your Verified Buyer review has been published.');
+        } else {
+          setReviewSuccess(
+            'Thank you! Your Verified Buyer review is queued for quick moderation review before publishing.'
+          );
+        }
+
+        setNewTitle('');
+        setNewComment('');
+        setNewMediaUrls([]);
+        setNewRating(5);
+        void fetchReviewMetricsFromServer(product.id).then(setServerMetrics);
+      } else {
+        const mediaModStatus = newMediaUrls.length > 0 ? 'pending' : 'none';
+        const payload: Record<string, unknown> = {
+          customerId: user!.uid,
+          authorUid: user!.uid,
+          authorName: cleanName,
+          productId: product.id,
+          productName: product.name,
+          rating: Math.round(newRating),
+          comment: cleanComment,
+          reviewLanguage: detectedLanguage,
+          mediaModerationStatus: mediaModStatus,
+          moderationStatus: 'pending',
+          verifiedBuyer: false,
+          helpfulCount: 0,
+          reportedCount: 0,
+          hidden: false,
+          createdAt: serverTimestamp(),
+        };
+        if (cleanTitle) payload.title = cleanTitle;
+        if (cleanCity) payload.city = cleanCity;
+        if (newMediaUrls.length > 0) {
+          payload.mediaUrls = newMediaUrls;
+          payload.photoUrl = newMediaUrls[0];
+        }
+
+        await addDoc(collection(db, 'reviews'), payload);
+        recordReviewSubmitCooldown();
+        setNewTitle('');
+        setNewComment('');
+        setNewMediaUrls([]);
+        setNewRating(5);
+        setReviewSuccess(
+          'Thank you! Your review has been received and will appear publicly after moderation approval.'
+        );
+      }
+    } catch (err) {
       setReviewError('Could not submit review right now.');
+      handleFirestoreError(err, OperationType.CREATE, 'reviews');
     } finally {
       setSubmittingReview(false);
     }
@@ -887,7 +1265,7 @@ export function ProductDetailModal({
               </h1>
 
               <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#5A554E] mb-4">
-                {reviewCount > 0 && (
+                {reviewCount > 0 && averageRating > 0 && (
                   <a
                     href="#amazon-customer-reviews-section"
                     className="inline-flex items-center gap-1.5 text-[#141311] font-medium hover:text-[#8A6D3B] transition-colors"
@@ -898,7 +1276,7 @@ export function ProductDetailModal({
                           key={n}
                           className={`w-3.5 h-3.5 ${
                             n <= Math.round(averageRating)
-                              ? 'fill-[#8A6D3B] text-[#8A6D3B]'
+                              ? 'fill-[#D4AF37] text-[#D4AF37]'
                               : 'text-[#DDD8CF]'
                           }`}
                         />
@@ -906,7 +1284,8 @@ export function ProductDetailModal({
                     </div>
                     <span className="tabular-nums font-semibold">{averageRating.toFixed(1)}</span>
                     <span className="text-[#5A554E] font-normal tabular-nums">
-                      ({reviewCount} verified {reviewCount === 1 ? 'review' : 'reviews'})
+                      ({formatReviewCountIndian(reviewCount)}{' '}
+                      {reviewCount === 1 ? 'review' : 'reviews'})
                     </span>
                   </a>
                 )}
@@ -1278,28 +1657,68 @@ export function ProductDetailModal({
         {/* AMAZON-STYLE CUSTOMER REVIEWS SECTION AT THE VERY BOTTOM             */}
         {/* ==================================================================== */}
         <section
+          ref={reviewsSectionRef}
           id="amazon-customer-reviews-section"
-          className="border-t-2 border-[#DDD8CF] bg-[#F8F6F1] px-6 sm:px-10 lg:px-12 py-16 space-y-12 pb-24 md:pb-16"
+          className="border-t-2 border-[#DDD8CF] bg-[#F8F6F1] px-6 sm:px-10 lg:px-12 py-16 space-y-10 pb-24 md:pb-16"
         >
-          <div className="max-w-7xl mx-auto space-y-10">
+          <div className="max-w-7xl mx-auto space-y-8">
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#DDD8CF] pb-6">
               <div>
                 <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B] mb-1">
-                  Verified Buyer Feedback
+                  Product Reviews &amp; Collector Impressions
                 </p>
                 <h2 className="font-serif text-3xl sm:text-4xl text-[#141311]">
                   Customer Reviews
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => setWriteReviewOpen((v) => !v)}
-                className="min-h-[42px] px-6 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.1em] font-medium hover:bg-[#8A6D3B] transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {writeReviewOpen ? 'Close Review Form' : 'Write a Product Review'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                {import.meta.env?.DEV && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDevSampleMode((v) => !v);
+                      setSelectedTopicId(null);
+                    }}
+                    className={`min-h-[42px] px-3.5 py-2 text-[11px] uppercase tracking-[0.08em] border transition-colors cursor-pointer ${
+                      devSampleMode
+                        ? 'bg-[#5C1D24] text-[#F8F6F1] border-[#5C1D24]'
+                        : 'bg-[#FFFFFF] text-[#5A554E] border-[#DDD8CF] hover:border-[#8A6D3B]'
+                    }`}
+                  >
+                    {devSampleMode ? 'Exit Sample Preview (Dev)' : 'Preview 30 Samples (Dev Only)'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setWriteReviewOpen((v) => !v)}
+                  className="min-h-[42px] px-6 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.1em] font-medium hover:bg-[#5C1D24] transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {writeReviewOpen ? 'Close Review Form' : 'Write a Product Review'}
+                </button>
+              </div>
             </div>
+
+            {isShowingDevPreview && (
+              <div
+                role="status"
+                className="p-4 bg-[#FDF8EC] border border-[#D4AF37] flex flex-wrap items-center justify-between gap-3 text-xs text-[#141311]"
+              >
+                <div>
+                  <span className="font-semibold uppercase tracking-[0.08em] text-[#8A6D3B]">
+                    Development Preview Mode — Sample Content Only:
+                  </span>{' '}
+                  Showing illustrative English &amp; Hinglish examples for layout review. Never published or treated as verified purchases.
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDevSampleMode(false)}
+                  className="underline text-[#5C1D24] font-medium cursor-pointer"
+                >
+                  Return to Live Database
+                </button>
+              </div>
+            )}
 
             {/* Write Review Collapsible Form */}
             {writeReviewOpen && (
@@ -1307,7 +1726,85 @@ export function ProductDetailModal({
                 onSubmit={handlePublishReview}
                 className="bg-[#FFFFFF] border border-[#DDD8CF] p-6 sm:p-8 space-y-4 max-w-2xl mx-auto shadow-sm"
               >
-                <h3 className="font-serif text-2xl text-[#141311]">Review {product.name}</h3>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-serif text-2xl text-[#141311]">Review {product.name}</h3>
+                    <p className="text-xs text-[#5A554E] mt-0.5">
+                      Write comfortably in English or Hinglish. Verified Buyer badges require a delivered order.
+                    </p>
+                  </div>
+                  {selectedProductIsVerified && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#2B5D3A] border border-[#B8D8C2] bg-[#F3FAF5] px-2 py-0.5 shrink-0">
+                      <BadgeCheck className="w-3.5 h-3.5" />
+                      Verified Purchase
+                    </span>
+                  )}
+                </div>
+
+                {/* Delivered Order Lookup Verification */}
+                <div className="bg-[#F8F6F1] border border-[#DDD8CF] p-3.5 space-y-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setVerifyOpen((v) => !v)}
+                    className="w-full flex items-center justify-between text-left text-xs font-medium text-[#141311] cursor-pointer"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <BadgeCheck className="w-3.5 h-3.5 text-[#8A6D3B]" />
+                      Purchased this pair? Verify your order for a Verified Buyer badge
+                    </span>
+                    <span className="text-[11px] text-[#8A6D3B] underline underline-offset-4">
+                      {verifyOpen ? 'Hide' : 'Verify'}
+                    </span>
+                  </button>
+                  {verifyOpen && (
+                    <div className="space-y-2 pt-2 border-t border-[#DDD8CF]">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <input
+                          type="text"
+                          maxLength={12}
+                          value={verifyOrderNum}
+                          onChange={(e) =>
+                            setVerifyOrderNum(
+                              e.target.value.replace(/[^a-zA-Z0-9-]/g, '').toUpperCase()
+                            )
+                          }
+                          placeholder="BC-123456"
+                          className="px-3 py-2 bg-[#FFFFFF] border border-[#DDD8CF] text-xs font-mono text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                        />
+                        <div className="flex items-stretch bg-[#FFFFFF] border border-[#DDD8CF]">
+                          <span className="inline-flex items-center px-2 bg-[#EFEDE7] border-r border-[#DDD8CF] text-xs text-[#141311]">
+                            +91
+                          </span>
+                          <input
+                            type="tel"
+                            inputMode="numeric"
+                            maxLength={10}
+                            value={verifyPhone}
+                            onChange={(e) =>
+                              setVerifyPhone(e.target.value.replace(/\D/g, '').slice(0, 10))
+                            }
+                            placeholder="10-digit mobile"
+                            className="w-full px-2.5 py-2 bg-transparent text-xs tabular-nums text-[#141311] focus:outline-none"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={verifyingOrder}
+                        onClick={() => void handleVerifyOrderPurchase()}
+                        className="w-full py-2 bg-[#141311] text-[#F8F6F1] text-[11px] uppercase tracking-[0.08em] font-medium hover:bg-[#262420] disabled:opacity-60 cursor-pointer"
+                      >
+                        {verifyingOrder ? 'Verifying Order…' : 'Verify Delivered Order'}
+                      </button>
+                      {verifyError && <p className="text-[11px] text-[#8C2D2D]">{verifyError}</p>}
+                      {verifiedOrderMatch && (
+                        <p className="text-[11px] text-[#2B5D3A]">
+                          Order {verifiedOrderMatch.orderNumber} verified for {product.name}.
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 <div>
                   <label className="block text-xs font-medium text-[#141311] mb-1">Rating</label>
@@ -1317,11 +1814,12 @@ export function ProductDetailModal({
                         key={n}
                         type="button"
                         onClick={() => setNewRating(n)}
-                        className="p-1"
+                        className="p-1 cursor-pointer"
+                        aria-label={`${n} out of 5 stars`}
                       >
                         <Star
                           className={`w-5 h-5 ${
-                            n <= newRating ? 'fill-[#8A6D3B] text-[#8A6D3B]' : 'text-[#DDD8CF]'
+                            n <= newRating ? 'fill-[#D4AF37] text-[#D4AF37]' : 'text-[#DDD8CF]'
                           }`}
                         />
                       </button>
@@ -1329,26 +1827,62 @@ export function ProductDetailModal({
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-medium text-[#141311] mb-1">Your Name</label>
+                    <input
+                      type="text"
+                      required
+                      minLength={BLUEPRINT_LIMITS.authorName.min}
+                      maxLength={BLUEPRINT_LIMITS.authorName.max}
+                      value={newAuthor}
+                      onChange={(e) =>
+                        setNewAuthor(
+                          e.target.value.replace(/[^a-zA-Z.\s]/g, '').replace(/\s{2,}/g, ' ')
+                        )
+                      }
+                      placeholder="Ananya Verma"
+                      className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-[#141311] mb-1">
+                      City (optional)
+                    </label>
+                    <input
+                      type="text"
+                      maxLength={BLUEPRINT_LIMITS.reviewCityMax}
+                      value={newCity}
+                      onChange={(e) =>
+                        setNewCity(e.target.value.replace(/[^a-zA-Z\s-]/g, '').slice(0, 60))
+                      }
+                      placeholder="Delhi / Jaipur"
+                      className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                    />
+                  </div>
+                </div>
+
                 <div>
-                  <label className="block text-xs font-medium text-[#141311] mb-1">Your Name</label>
+                  <label className="block text-xs font-medium text-[#141311] mb-1">
+                    Review Title (optional)
+                  </label>
                   <input
                     type="text"
-                    required
-                    minLength={BLUEPRINT_LIMITS.authorName.min}
-                    maxLength={BLUEPRINT_LIMITS.authorName.max}
-                    value={newAuthor}
-                    onChange={(e) =>
-                      setNewAuthor(
-                        e.target.value.replace(/[^a-zA-Z\s]/g, '').replace(/\s{2,}/g, ' ')
-                      )
-                    }
-                    placeholder="Meera Kapoor"
+                    maxLength={BLUEPRINT_LIMITS.reviewTitleMax}
+                    value={newTitle}
+                    onChange={(e) => setNewTitle(e.target.value)}
+                    placeholder="e.g., Kaafi lightweight & festive finish"
                     className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-medium text-[#141311] mb-1">Written Feedback</label>
+                  <div className="flex justify-between mb-1">
+                    <label className="text-xs font-medium text-[#141311]">Written Feedback</label>
+                    <span className="text-[11px] text-[#767067] tabular-nums">
+                      {newComment.length}/{BLUEPRINT_LIMITS.comment.max}
+                    </span>
+                  </div>
                   <textarea
                     rows={3}
                     required
@@ -1356,39 +1890,62 @@ export function ProductDetailModal({
                     maxLength={BLUEPRINT_LIMITS.comment.max}
                     value={newComment}
                     onChange={(e) => setNewComment(e.target.value)}
-                    placeholder="Describe craftsmanship, weight, comfort, and polish..."
+                    placeholder="Share your honest thoughts on craftsmanship, weight, comfort, or packaging (English or Hinglish)…"
                     className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none resize-none"
                   />
                 </div>
 
-                <div>
+                <div className="space-y-2">
                   <input
                     ref={reviewFileRef}
                     type="file"
+                    multiple
                     accept="image/jpeg,image/png,image/webp"
                     className="hidden"
                     onChange={(e) => {
-                      void handleReviewPhotoUpload(e.target.files?.[0]);
+                      void handleReviewPhotoUpload(e.target.files);
                       e.target.value = '';
                     }}
                   />
-                  {newPhotoUrl ? (
-                    <div className="flex items-center gap-3 p-2 bg-[#F8F6F1] border border-[#DDD8CF]">
-                      <img src={newPhotoUrl} alt="Review attachment" className="w-10 h-10 object-cover" />
-                      <span className="text-xs text-[#5A554E] flex-1">Photo attached</span>
-                      <button type="button" onClick={() => setNewPhotoUrl('')} className="p-1">
-                        <X className="w-4 h-4" />
-                      </button>
+                  {newMediaUrls.length > 0 && (
+                    <div className="grid grid-cols-4 gap-2">
+                      {newMediaUrls.map((url, idx) => (
+                        <div
+                          key={url}
+                          className="relative aspect-square border border-[#DDD8CF] bg-[#F8F6F1] overflow-hidden"
+                        >
+                          <img
+                            src={url}
+                            alt={`Review attachment ${idx + 1}`}
+                            className="w-full h-full object-cover"
+                          />
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewMediaUrls((prev) => prev.filter((item) => item !== url))
+                            }
+                            aria-label={`Remove attachment ${idx + 1}`}
+                            className="absolute top-1 right-1 w-5 h-5 flex items-center justify-center bg-[#141311]/80 text-white cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      ))}
                     </div>
-                  ) : (
+                  )}
+                  {newMediaUrls.length < 4 && (
                     <button
                       type="button"
                       disabled={uploadingPhoto}
                       onClick={() => reviewFileRef.current?.click()}
-                      className="w-full py-2 px-3 border border-dashed border-[#DDD8CF] bg-[#F8F6F1] text-xs text-[#5A554E] hover:text-[#141311] flex items-center justify-center gap-2"
+                      className="w-full py-2 px-3 border border-dashed border-[#DDD8CF] bg-[#F8F6F1] text-xs text-[#5A554E] hover:text-[#141311] flex items-center justify-center gap-2 cursor-pointer"
                     >
                       <ImagePlus className="w-4 h-4 text-[#8A6D3B]" />
-                      {uploadingPhoto ? 'Uploading photo...' : 'Add worn photo (optional)'}
+                      {uploadingPhoto
+                        ? 'Uploading photo…'
+                        : newMediaUrls.length > 0
+                          ? `Add more photos (${newMediaUrls.length}/4)`
+                          : 'Add worn photos (optional · up to 4)'}
                     </button>
                   )}
                 </div>
@@ -1396,69 +1953,134 @@ export function ProductDetailModal({
                 {reviewError && <p className="text-xs text-[#8C2D2D]">{reviewError}</p>}
                 {reviewSuccess && <p className="text-xs text-[#2B5D3A]">{reviewSuccess}</p>}
 
+                {rewardClaimed && (
+                  <div className="p-3.5 bg-[#FAF6EE] border border-[#D4AF37] space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.08em] text-[#8A6D3B]">
+                        <Gift className="w-3.5 h-3.5" />
+                        Thank-You Appreciation Unlocked
+                      </span>
+                      <span className="text-[11px] font-medium text-[#141311] tabular-nums">
+                        {rewardClaimed.discountPercent}% Off Next Order
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#5A554E]">
+                      Thank you for sharing candid feedback! Use code{' '}
+                      <span className="font-mono font-semibold text-[#141311]">
+                        {rewardClaimed.code}
+                      </span>{' '}
+                      on your next purchase.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard.writeText(rewardClaimed.code).catch(() => undefined);
+                        setRewardCopied(true);
+                        window.setTimeout(() => setRewardCopied(false), 2000);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#141311] text-[#F8F6F1] text-[10px] uppercase tracking-[0.08em] cursor-pointer"
+                    >
+                      {rewardCopied ? <Check className="w-3 h-3" /> : <Copy className="w-3 h-3" />}
+                      {rewardCopied ? 'Copied Code' : `Copy ${rewardClaimed.code}`}
+                    </button>
+                  </div>
+                )}
+
                 <button
                   type="submit"
                   disabled={submittingReview || uploadingPhoto}
-                  className="w-full py-2.5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#262420]"
+                  className="w-full py-2.5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#5C1D24] cursor-pointer disabled:opacity-60"
                 >
-                  {submittingReview ? 'Submitting...' : 'Submit Review'}
+                  {submittingReview
+                    ? 'Submitting…'
+                    : selectedProductIsVerified
+                      ? 'Submit Verified Buyer Review'
+                      : user
+                        ? 'Submit Review for Approval'
+                        : 'Verify Order or Sign in to Submit'}
                 </button>
               </form>
             )}
 
             {/* Two-Column Amazon Review Overview & AI Summary */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-              
-              {/* LEFT COLUMN: Ratings & Distribution Bars */}
-              <div className="lg:col-span-5 bg-[#FFFFFF] border border-[#DDD8CF] p-6 sm:p-8 space-y-6">
-                <div>
-                  <h3 className="font-serif text-xl text-[#141311] mb-2">Customer Reviews</h3>
-                  <div className="flex items-center gap-3">
-                    <div className="flex items-center gap-0.5" aria-hidden="true">
-                      {[1, 2, 3, 4, 5].map((n) => (
-                        <Star
-                          key={n}
-                          className={`w-4 h-4 ${
-                            n <= Math.round(averageRating)
-                              ? 'fill-[#8A6D3B] text-[#8A6D3B]'
-                              : 'text-[#DDD8CF]'
-                          }`}
-                        />
-                      ))}
-                    </div>
-                    <span className="text-base font-semibold text-[#141311] tabular-nums">
-                      {averageRating.toFixed(1)} out of 5
-                    </span>
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+              {/* LEFT COLUMN: Ratings & Clickable Distribution Bars */}
+              <div className="lg:col-span-5 bg-[#FFFFFF] border border-[#DDD8CF] p-6 sm:p-8 space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-serif text-xl text-[#141311] mb-2">Customer Ratings</h3>
+                    {reviewCount > 0 ? (
+                      <>
+                        <div className="flex items-center gap-3">
+                          <div className="flex items-center gap-0.5" aria-hidden="true">
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <Star
+                                key={n}
+                                className={`w-4 h-4 ${
+                                  n <= Math.round(averageRating)
+                                    ? 'fill-[#D4AF37] text-[#D4AF37]'
+                                    : 'text-[#DDD8CF]'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <span className="text-base font-semibold text-[#141311] tabular-nums">
+                            {averageRating.toFixed(1)} out of 5
+                          </span>
+                        </div>
+                        <p className="text-xs text-[#5A554E] mt-1 tabular-nums">
+                          Based on {formatReviewCountIndian(reviewCount)}{' '}
+                          {reviewCount === 1 ? 'rating' : 'ratings'}
+                          {effectiveMetrics.verifiedCount > 0
+                            ? ` · ${formatReviewCountIndian(effectiveMetrics.verifiedCount)} verified buyers`
+                            : ''}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs text-[#5A554E]">
+                        No customer ratings recorded yet for this piece.
+                      </p>
+                    )}
                   </div>
-                  <p className="text-xs text-[#5A554E] mt-1 tabular-nums">
-                    Based on {reviewCount} global {reviewCount === 1 ? 'rating' : 'ratings'}
-                  </p>
+
+                  {reviewCount > 0 && averageRating >= TARGET_BENCHMARK_RATING && (
+                    <span className="text-[10px] uppercase tracking-[0.12em] text-[#8A6D3B] bg-[#FAF6EE] border border-[#D4AF37]/60 px-2 py-1 shrink-0 tabular-nums">
+                      {averageRating.toFixed(1)} ★ Top Rated
+                    </span>
+                  )}
                 </div>
 
-                {/* Rating Distribution Bars (Clickable) */}
+                {/* Clickable Rating Distribution Bars */}
                 <div className="space-y-2 pt-2 border-t border-[#DDD8CF]">
-                  {reviewStats.distribution.map((row) => (
+                  {effectiveMetrics.distribution.map((row) => (
                     <button
                       key={row.star}
                       type="button"
                       onClick={() =>
                         setRatingFilter((curr) => (curr === row.star ? null : row.star))
                       }
-                      className={`w-full flex items-center gap-3 text-xs text-[#5A554E] hover:text-[#141311] group cursor-pointer p-1 transition-colors ${
-                        ratingFilter === row.star ? 'bg-[#EFEDE7] font-medium' : ''
+                      aria-pressed={ratingFilter === row.star}
+                      className={`w-full flex items-center gap-3 text-xs text-[#5A554E] hover:text-[#141311] group cursor-pointer p-1.5 transition-colors ${
+                        ratingFilter === row.star
+                          ? 'bg-[#FAF6EE] border border-[#D4AF37] font-medium text-[#141311]'
+                          : 'border border-transparent hover:bg-[#F8F6F1]'
                       }`}
                       aria-label={`Filter by ${row.star} stars`}
                     >
-                      <span className="w-12 text-left whitespace-nowrap group-hover:underline">
+                      <span className="w-12 text-left whitespace-nowrap group-hover:underline tabular-nums">
                         {row.star} star{row.star > 1 ? 's' : ''}
                       </span>
-                      <div className="flex-1 h-2.5 bg-[#EFEDE7] overflow-hidden border border-[#DDD8CF]/50">
+                      <div className="flex-1 h-2.5 bg-[#EFEDE7] overflow-hidden border border-[#DDD8CF]/60">
                         <div
-                          className="h-full bg-[#D4AF37]"
+                          className={`h-full transition-all ${
+                            ratingFilter === row.star ? 'bg-[#5C1D24]' : 'bg-[#D4AF37]'
+                          }`}
                           style={{ width: `${row.pct}%` }}
                         />
                       </div>
-                      <span className="w-10 text-right tabular-nums">{row.pct}%</span>
+                      <span className="w-14 text-right tabular-nums">
+                        {row.pct}% ({formatReviewCountIndian(row.count)})
+                      </span>
                     </button>
                   ))}
                   {ratingFilter !== null && (
@@ -1469,7 +2091,7 @@ export function ProductDetailModal({
                       <button
                         type="button"
                         onClick={() => setRatingFilter(null)}
-                        className="underline text-[#767067] hover:text-[#141311]"
+                        className="underline text-[#767067] hover:text-[#141311] cursor-pointer"
                       >
                         Clear filter
                       </button>
@@ -1478,57 +2100,117 @@ export function ProductDetailModal({
                 </div>
               </div>
 
-              {/* RIGHT COLUMN: AI-Generated "Customers Say" Summary */}
+              {/* RIGHT COLUMN: Dynamic AI-Generated "Customers Say" Summary */}
               <div className="lg:col-span-7 bg-[#FFFFFF] border border-[#DDD8CF] p-6 sm:p-8 space-y-4">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-serif text-xl text-[#141311]">Customers Say</h3>
-                  <span className="text-[10px] uppercase tracking-[0.14em] text-[#8A6D3B] bg-[#F8F6F1] px-2.5 py-1 border border-[#DDD8CF]">
-                    AI-generated from customer reviews
-                  </span>
-                </div>
-                <p className="text-xs text-[#5A554E] leading-relaxed">
-                  Common themes extracted from verified buyer feedback for this handcrafted jhumka piece:
-                </p>
-
-                <div className="flex flex-wrap gap-2 pt-2">
-                  {[
-                    'Exquisite Craftsmanship',
-                    'Featherlight Comfort',
-                    'Luxurious Polish',
-                    'Secure Packaging',
-                    'Traditional Elegance',
-                    'Heirloom Quality',
-                  ].map((theme) => (
-                    <span
-                      key={theme}
-                      className="px-3 py-1.5 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] font-medium"
-                    >
-                      ✓ {theme}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="font-serif text-xl text-[#141311] flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-[#8A6D3B]" aria-hidden="true" />
+                    Customers Say
+                  </h3>
+                  {themeSummary.ready && (
+                    <span className="text-[10px] uppercase tracking-[0.14em] text-[#8A6D3B] bg-[#F8F6F1] px-2.5 py-1 border border-[#DDD8CF]">
+                      AI-generated from customer reviews
                     </span>
-                  ))}
+                  )}
                 </div>
 
-                <p className="text-[11px] text-[#767067] pt-2">
-                  Summaries are dynamically computed from honest verified reviews to assist your purchase decision.
-                </p>
+                {themeSummary.ready ? (
+                  <>
+                    <p className="text-xs sm:text-sm text-[#5A554E] leading-relaxed">
+                      {themeSummary.summaryText}
+                    </p>
+                    {themeSummary.topics.length > 0 && (
+                      <div className="space-y-2 pt-1">
+                        <p className="text-[11px] uppercase tracking-[0.12em] text-[#767067]">
+                          Click a topic to filter relevant reviews
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {themeSummary.topics.map((topic) => {
+                            const active = selectedTopicId === topic.id;
+                            return (
+                              <button
+                                key={topic.id}
+                                type="button"
+                                onClick={() =>
+                                  setSelectedTopicId((curr) => (curr === topic.id ? null : topic.id))
+                                }
+                                aria-pressed={active}
+                                className={`px-3 py-1.5 border text-xs font-medium transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[#5C1D24] border-[#5C1D24] text-[#F8F6F1]'
+                                    : topic.sentiment === 'positive'
+                                      ? 'bg-[#F8F6F1] border-[#DDD8CF] text-[#141311] hover:border-[#8A6D3B]'
+                                      : 'bg-[#FFF9F2] border-[#E6CEAC] text-[#5A4223] hover:border-[#8A6D3B]'
+                                }`}
+                              >
+                                {topic.sentiment === 'positive' ? '✓ ' : '• '}
+                                {topic.label} ({topic.matchCount})
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="py-3 space-y-2">
+                    <p className="text-xs sm:text-sm text-[#5A554E] leading-relaxed">
+                      Customer sentiment summaries are generated dynamically once at least{' '}
+                      {MIN_REVIEWS_FOR_AI_SUMMARY} genuine reviews exist for {product.name}—never fabricated from templates.
+                    </p>
+                    <p className="text-[11px] text-[#767067] tabular-nums">
+                      Current reviews for this piece: {themeSummary.currentCount} /{' '}
+                      {themeSummary.minRequired} required.
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Customer Photos & Videos Gallery */}
-            {customerPhotos.length > 0 && (
+            {/* Customer Photos Gallery */}
+            {customerPhotoItems.length > 0 && (
               <div className="space-y-4 pt-4 border-t border-[#DDD8CF]">
-                <h3 className="font-serif text-2xl text-[#141311]">Customer Photos &amp; Videos</h3>
-                <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-none">
-                  {customerPhotos.map((rev) => (
+                <div className="flex items-center justify-between">
+                  <h3 className="font-serif text-2xl text-[#141311]">
+                    Customer Photos ({customerPhotoItems.length})
+                  </h3>
+                  <div className="hidden sm:flex items-center gap-1.5">
                     <button
-                      key={rev.id}
                       type="button"
-                      onClick={() => setLightboxPhoto(rev.photoUrl || null)}
+                      onClick={() =>
+                        pdpPhotoCarouselRef.current?.scrollBy({ left: -240, behavior: 'smooth' })
+                      }
+                      aria-label="Previous customer photos"
+                      className="w-8 h-8 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] hover:border-[#8A6D3B] cursor-pointer"
+                    >
+                      <ChevronLeft className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        pdpPhotoCarouselRef.current?.scrollBy({ left: 240, behavior: 'smooth' })
+                      }
+                      aria-label="Next customer photos"
+                      className="w-8 h-8 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] hover:border-[#8A6D3B] cursor-pointer"
+                    >
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+                <div
+                  ref={pdpPhotoCarouselRef}
+                  className="flex gap-4 overflow-x-auto pb-2 scrollbar-none"
+                >
+                  {customerPhotoItems.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => setLightboxPhoto(item.url)}
                       className="shrink-0 w-28 h-36 bg-[#EFEDE7] overflow-hidden border border-[#DDD8CF] relative group cursor-pointer"
                     >
                       <img
-                        src={rev.photoUrl}
-                        alt={`Worn by ${rev.authorName}`}
+                        src={item.url}
+                        alt={`Worn by ${item.review.authorName}`}
                         className="w-full h-full object-cover transition-transform group-hover:scale-105"
                       />
                       <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/80 to-transparent p-2 text-left">
@@ -1537,14 +2219,16 @@ export function ProductDetailModal({
                             <Star
                               key={n}
                               className={`w-2.5 h-2.5 ${
-                                n <= Math.round(Number(rev?.rating) || 0)
+                                n <= Math.round(Number(item.review?.rating) || 0)
                                   ? 'fill-[#D4AF37] text-[#D4AF37]'
                                   : 'text-[#DDD8CF]'
                               }`}
                             />
                           ))}
                         </div>
-                        <p className="text-[10px] text-white truncate">{rev?.authorName || 'Verified Buyer'}</p>
+                        <p className="text-[10px] text-white truncate">
+                          {item.review?.authorName || 'Customer'}
+                        </p>
                       </div>
                     </button>
                   ))}
@@ -1552,18 +2236,77 @@ export function ProductDetailModal({
               </div>
             )}
 
-            {/* Top Reviews from India & Sorting */}
+            {/* Top Reviews from India & Filters/Sorting */}
             <div className="space-y-6 pt-4 border-t border-[#DDD8CF]">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <h3 className="font-serif text-2xl text-[#141311]">
-                  Top Reviews from India ({filteredSortedReviews.length})
-                </h3>
-                <div className="flex items-center gap-2 text-xs text-[#5A554E]">
-                  <span>Sort by:</span>
+                <div>
+                  <h3 className="font-serif text-2xl text-[#141311]">
+                    Top Reviews from India ({formatReviewCountIndian(filteredSortedReviews.length)})
+                  </h3>
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <button
+                      type="button"
+                      onClick={() => setVerifiedOnly((v) => !v)}
+                      aria-pressed={verifiedOnly}
+                      className={`px-2.5 py-1 text-[11px] border cursor-pointer ${
+                        verifiedOnly
+                          ? 'bg-[#141311] text-[#F8F6F1] border-[#141311]'
+                          : 'bg-[#FFFFFF] text-[#5A554E] border-[#DDD8CF] hover:border-[#8A6D3B]'
+                      }`}
+                    >
+                      Verified Buyers Only
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWithPhotosOnly((v) => !v)}
+                      aria-pressed={withPhotosOnly}
+                      className={`px-2.5 py-1 text-[11px] border cursor-pointer ${
+                        withPhotosOnly
+                          ? 'bg-[#141311] text-[#F8F6F1] border-[#141311]'
+                          : 'bg-[#FFFFFF] text-[#5A554E] border-[#DDD8CF] hover:border-[#8A6D3B]'
+                      }`}
+                    >
+                      With Photos
+                    </button>
+                    {(ratingFilter !== null ||
+                      verifiedOnly ||
+                      withPhotosOnly ||
+                      languageFilter !== 'all' ||
+                      selectedTopicId) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRatingFilter(null);
+                          setVerifiedOnly(false);
+                          setWithPhotosOnly(false);
+                          setLanguageFilter('all');
+                          setSelectedTopicId(null);
+                        }}
+                        className="text-[11px] text-[#8A6D3B] underline underline-offset-4 cursor-pointer"
+                      >
+                        Reset filters
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#5A554E]">
+                  <select
+                    aria-label="Filter reviews by language style"
+                    value={languageFilter}
+                    onChange={(e) => setLanguageFilter(e.target.value as ReviewLanguage | 'all')}
+                    className="px-3 py-1.5 bg-[#FFFFFF] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                  >
+                    <option value="all">All Styles</option>
+                    {(Object.keys(REVIEW_LANGUAGE_LABELS) as ReviewLanguage[]).map((langKey) => (
+                      <option key={langKey} value={langKey}>
+                        {REVIEW_LANGUAGE_LABELS[langKey]}
+                      </option>
+                    ))}
+                  </select>
                   <select
                     aria-label="Sort reviews"
                     value={reviewSort}
-                    onChange={(e) => setReviewSort(e.target.value as any)}
+                    onChange={(e) => setReviewSort(e.target.value as ReviewSortOption)}
                     className="px-3 py-1.5 bg-[#FFFFFF] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
                   >
                     <option value="recent">Most Recent</option>
@@ -1574,90 +2317,213 @@ export function ProductDetailModal({
                 </div>
               </div>
 
-              {filteredSortedReviews.length === 0 ? (
+              {!reviewsLoaded && !isShowingDevPreview ? (
                 <div className="py-12 bg-[#FFFFFF] border border-[#DDD8CF] text-center space-y-2">
-                  <p className="font-serif text-lg text-[#141311]">No reviews match this filter</p>
-                  <button
-                    type="button"
-                    onClick={() => setRatingFilter(null)}
-                    className="text-xs text-[#8A6D3B] underline underline-offset-4"
-                  >
-                    Clear rating filter
-                  </button>
+                  <Loader2 className="w-5 h-5 animate-spin text-[#8A6D3B] mx-auto" />
+                  <p className="text-xs text-[#5A554E]">Loading customer reviews…</p>
+                </div>
+              ) : filteredSortedReviews.length === 0 ? (
+                <div className="py-12 bg-[#FFFFFF] border border-[#DDD8CF] text-center space-y-2">
+                  <p className="font-serif text-lg text-[#141311]">
+                    {reviewCount === 0
+                      ? 'No customer reviews for this piece yet'
+                      : 'No reviews match these filters'}
+                  </p>
+                  {ratingFilter !== null ||
+                  verifiedOnly ||
+                  withPhotosOnly ||
+                  languageFilter !== 'all' ||
+                  selectedTopicId ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setRatingFilter(null);
+                        setVerifiedOnly(false);
+                        setWithPhotosOnly(false);
+                        setLanguageFilter('all');
+                        setSelectedTopicId(null);
+                      }}
+                      className="text-xs text-[#8A6D3B] underline underline-offset-4 cursor-pointer"
+                    >
+                      Clear active filters
+                    </button>
+                  ) : (
+                    <p className="text-xs text-[#5A554E]">
+                      Have you worn {product.name}? Share your honest impression above.
+                    </p>
+                  )}
                 </div>
               ) : (
-                <div className="space-y-6">
+                <div className="space-y-4">
                   {filteredSortedReviews.map((rev) => {
-                    const votes = helpfulVotes[rev.id] || 0;
+                    const baseVotes = Number(rev.helpfulCount) || 0;
+                    const votes = rev.isSamplePreview
+                      ? baseVotes + (devPreviewVotes[rev.id] || 0)
+                      : baseVotes;
+                    const alreadyVoted = votedReviewIds.has(rev.id);
+                    const alreadyReported = reportedReviewIds.has(rev.id);
+                    const photos = getReviewMediaUrls(rev);
+                    const langLabel =
+                      rev.reviewLanguage && REVIEW_LANGUAGE_LABELS[rev.reviewLanguage]
+                        ? REVIEW_LANGUAGE_LABELS[rev.reviewLanguage]
+                        : null;
+
                     return (
                       <article
                         key={rev.id}
-                        className="bg-[#FFFFFF] border border-[#DDD8CF] p-6 space-y-3 shadow-xs"
+                        className="bg-[#FFFFFF] border border-[#DDD8CF] p-5 sm:p-6 space-y-3"
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-xs font-medium text-[#141311]">
-                            {rev.authorName}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-semibold text-[#141311]">{rev.authorName}</span>
+                            {rev.city && <span className="text-[#5A554E]">· {rev.city}</span>}
+                            {langLabel && <span className="text-[#767067]">· {langLabel}</span>}
                             {rev.verifiedBuyer && (
-                              <span className="ml-2 text-[10px] text-[#2B5D3A] font-semibold">
-                                ✓ Verified Buyer
+                              <span className="inline-flex items-center gap-1 text-[10px] text-[#2B5D3A] font-semibold border border-[#B8D8C2] bg-[#F3FAF5] px-1.5 py-0.5">
+                                <BadgeCheck className="w-3 h-3" />
+                                Verified Buyer
                               </span>
                             )}
-                          </span>
-                          <span className="text-[11px] text-[#767067]">
-                            Reviewed in India on {safeFormatDate(rev.createdAt)}
+                            {rev.isSamplePreview && (
+                              <span className="text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 border border-[#D4AF37] bg-[#FDF8EC] text-[#8A6D3B] font-medium">
+                                Sample Preview · Not a Real Order
+                              </span>
+                            )}
+                          </div>
+                          <span className="text-[11px] text-[#767067] tabular-nums">
+                            Reviewed in India on{' '}
+                            {formatReviewDisplayDate(rev.createdAt, rev.previewDateIso)}
                           </span>
                         </div>
 
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <div className="flex items-center gap-0.5" aria-hidden="true">
                             {[1, 2, 3, 4, 5].map((n) => (
                               <Star
                                 key={n}
                                 className={`w-3.5 h-3.5 ${
                                   n <= Math.round(Number(rev?.rating) || 0)
-                                    ? 'fill-[#8A6D3B] text-[#8A6D3B]'
+                                    ? 'fill-[#D4AF37] text-[#D4AF37]'
                                     : 'text-[#DDD8CF]'
                                 }`}
                               />
                             ))}
                           </div>
-                          <span className="font-serif text-sm font-medium text-[#141311]">
-                            {Math.round(Number(rev?.rating) || 0) >= 5
-                              ? 'Absolute masterpiece of traditional craft!'
-                              : Math.round(Number(rev?.rating) || 0) === 4
-                              ? 'Exquisite detail and lightweight comfort'
-                              : 'Wonderful packaging and finish'}
-                          </span>
+                          {rev.title && (
+                            <span className="font-serif text-sm font-medium text-[#141311]">
+                              {rev.title}
+                            </span>
+                          )}
                         </div>
 
                         <p className="text-sm text-[#141311] leading-relaxed">{rev.comment}</p>
 
-                        {rev.photoUrl && (
-                          <button
-                            type="button"
-                            onClick={() => setLightboxPhoto(rev.photoUrl || null)}
-                            className="block w-20 h-24 overflow-hidden border border-[#DDD8CF] bg-[#EFEDE7] cursor-pointer"
-                          >
-                            <img src={rev.photoUrl} alt="Review attachment" className="w-full h-full object-cover" />
-                          </button>
+                        {photos.length > 0 && (
+                          <div className="flex flex-wrap gap-2">
+                            {photos.map((url, idx) => (
+                              <button
+                                key={`${rev.id}_img_${idx}`}
+                                type="button"
+                                onClick={() => setLightboxPhoto(url)}
+                                className="block w-20 h-24 overflow-hidden border border-[#DDD8CF] bg-[#EFEDE7] cursor-pointer"
+                              >
+                                <img
+                                  src={url}
+                                  alt={`Review attachment ${idx + 1} by ${rev.authorName}`}
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ))}
+                          </div>
                         )}
 
-                        <div className="flex items-center gap-4 pt-2 text-xs text-[#5A554E]">
-                          <span>{votes} person found this helpful</span>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setHelpfulVotes((prev) => ({ ...prev, [rev.id]: (prev[rev.id] || 0) + 1 }))
-                            }
-                            className="inline-flex items-center gap-1 px-3 py-1 bg-[#F8F6F1] border border-[#DDD8CF] hover:border-[#8A6D3B] text-[#141311] transition-colors cursor-pointer"
-                          >
-                            <ThumbsUp className="w-3 h-3 text-[#8A6D3B]" />
-                            Helpful
-                          </button>
+                        <div className="pt-2 border-t border-[#DDD8CF]/60 space-y-2 text-xs text-[#5A554E]">
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <span className="tabular-nums">
+                              {votes > 0
+                                ? `${formatReviewCountIndian(votes)} ${
+                                    votes === 1 ? 'person' : 'people'
+                                  } found this helpful`
+                                : 'Was this review helpful?'}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={alreadyVoted}
+                                onClick={() => void handleHelpfulVote(rev)}
+                                className={`inline-flex items-center gap-1 px-3 py-1 border transition-colors ${
+                                  alreadyVoted
+                                    ? 'bg-[#FAF6EE] border-[#D4AF37] text-[#8A6D3B] cursor-default'
+                                    : 'bg-[#F8F6F1] border-[#DDD8CF] hover:border-[#8A6D3B] text-[#141311] cursor-pointer'
+                                }`}
+                              >
+                                <ThumbsUp className="w-3 h-3" />
+                                {alreadyVoted ? 'Helpful ✓' : 'Helpful'}
+                              </button>
+                              {!rev.isSamplePreview && (
+                                <button
+                                  type="button"
+                                  disabled={alreadyReported}
+                                  onClick={() =>
+                                    setReportingReviewId((curr) => (curr === rev.id ? null : rev.id))
+                                  }
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 border text-[11px] transition-colors ${
+                                    alreadyReported
+                                      ? 'border-[#DDD8CF] text-[#767067] cursor-default'
+                                      : 'border-[#DDD8CF] text-[#767067] hover:text-[#8C2D2D] hover:border-[#8C2D2D]/40 cursor-pointer'
+                                  }`}
+                                >
+                                  <Flag className="w-3 h-3" />
+                                  {alreadyReported ? 'Reported' : 'Report'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {reportingReviewId === rev.id && (
+                            <div className="p-2.5 bg-[#FAF7F2] border border-[#DDD8CF] flex flex-wrap items-center gap-2 text-[11px]">
+                              <span className="text-[#5A554E] font-medium">Reason:</span>
+                              {[
+                                'Inappropriate language',
+                                'Spam or promotion',
+                                'Fake or unrelated',
+                                'Wrong product',
+                              ].map((reason) => (
+                                <button
+                                  key={reason}
+                                  type="button"
+                                  onClick={() => void handleReportReview(rev, reason)}
+                                  className="px-2 py-1 border border-[#DDD8CF] bg-[#FFFFFF] hover:border-[#5C1D24] text-[#141311] cursor-pointer"
+                                >
+                                  {reason}
+                                </button>
+                              ))}
+                              <button
+                                type="button"
+                                onClick={() => setReportingReviewId(null)}
+                                className="ml-auto text-[#767067] underline cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </article>
                     );
                   })}
+
+                  {!isShowingDevPreview && hasMoreReviews && !usedFallbackPagination && (
+                    <div className="pt-2 text-center">
+                      <button
+                        type="button"
+                        disabled={loadingMoreReviews}
+                        onClick={() => void handleLoadMoreReviews()}
+                        className="px-6 py-2.5 bg-[#FFFFFF] border border-[#141311] text-[#141311] text-xs uppercase tracking-[0.1em] font-medium hover:bg-[#141311] hover:text-[#F8F6F1] transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        {loadingMoreReviews ? 'Loading More…' : 'Load More Reviews'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

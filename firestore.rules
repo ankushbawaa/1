@@ -71,16 +71,29 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidReviewMediaList(urls) {
+      return urls is list &&
+        urls.size() <= 4 &&
+        (urls.size() < 1 || isValidImageUrl(urls[0])) &&
+        (urls.size() < 2 || isValidImageUrl(urls[1])) &&
+        (urls.size() < 3 || isValidImageUrl(urls[2])) &&
+        (urls.size() < 4 || isValidImageUrl(urls[3]));
+    }
+
     function isValidReview(data) {
       return data.keys().hasAll([
           'authorUid', 'authorName', 'productId', 'productName',
           'rating', 'comment', 'verifiedBuyer', 'createdAt'
         ]) &&
         data.keys().hasOnly([
-          'authorUid', 'authorName', 'productId', 'productName',
-          'orderId', 'orderNumber', 'orderLookupKey', 'rating', 'comment', 'photoUrl',
-          'verifiedBuyer', 'hidden', 'createdAt'
+          'customerId', 'authorUid', 'authorName', 'productId', 'productName',
+          'orderId', 'orderNumber', 'orderLookupKey', 'rating', 'title',
+          'comment', 'reviewLanguage', 'city', 'photoUrl', 'mediaUrls',
+          'mediaModerationStatus', 'moderationStatus', 'helpfulCount',
+          'reportedCount', 'lastReportReason', 'rewardCouponCode',
+          'moderatedBy', 'moderatedAtIso', 'verifiedBuyer', 'hidden', 'createdAt'
         ]) &&
+        (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
         data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
         data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60 &&
         data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 64 &&
@@ -90,8 +103,20 @@ service cloud.firestore {
         (!('orderNumber' in data) || (data.orderNumber is string && data.orderNumber.size() <= 24)) &&
         (!('orderLookupKey' in data) || (data.orderLookupKey is string && data.orderLookupKey.size() <= 64)) &&
         data.rating is int && data.rating >= 1 && data.rating <= 5 &&
-        data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 800 &&
+        (!('title' in data) || (data.title is string && data.title.size() <= 120)) &&
+        data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 1500 &&
+        (!('reviewLanguage' in data) || data.reviewLanguage in ['hinglish', 'indian_english', 'conversational_english', 'detailed_english', 'short_informal']) &&
+        (!('city' in data) || (data.city is string && data.city.size() <= 60)) &&
         (!('photoUrl' in data) || data.photoUrl == '' || isValidImageUrl(data.photoUrl)) &&
+        (!('mediaUrls' in data) || isValidReviewMediaList(data.mediaUrls)) &&
+        (!('mediaModerationStatus' in data) || data.mediaModerationStatus in ['none', 'pending', 'approved', 'rejected']) &&
+        (!('moderationStatus' in data) || data.moderationStatus in ['pending', 'approved', 'rejected', 'reported']) &&
+        (!('helpfulCount' in data) || (data.helpfulCount is int && data.helpfulCount >= 0 && data.helpfulCount <= 1000000)) &&
+        (!('reportedCount' in data) || (data.reportedCount is int && data.reportedCount >= 0 && data.reportedCount <= 10000)) &&
+        (!('lastReportReason' in data) || (data.lastReportReason is string && data.lastReportReason.size() <= 160)) &&
+        (!('rewardCouponCode' in data) || (data.rewardCouponCode is string && data.rewardCouponCode.size() <= 32)) &&
+        (!('moderatedBy' in data) || (data.moderatedBy is string && data.moderatedBy.size() <= 120)) &&
+        (!('moderatedAtIso' in data) || (data.moderatedAtIso is string && data.moderatedAtIso.size() <= 40)) &&
         (!('hidden' in data) || data.hidden is bool) &&
         data.verifiedBuyer is bool &&
         data.createdAt is timestamp;
@@ -313,7 +338,7 @@ service cloud.firestore {
           'campaignType', 'status', 'customerId', 'customerEmail', 'customerPhone', 'customerName',
           'oneTimeUse', 'singleProductOnly', 'maxProducts', 'stackable',
           'createdAtIso', 'expiresAtIso', 'redeemedAtIso', 'redeemedOrderNumber', 'redeemedByPaymentRef',
-          'campaignRunKey', 'updatedAt'
+          'campaignRunKey', 'reviewOrderLookupKey', 'updatedAt'
         ]) &&
         data.code == code &&
         data.code.size() >= 3 && data.code.size() <= 24 &&
@@ -323,7 +348,7 @@ service cloud.firestore {
         (data.minSubtotal is int || data.minSubtotal is float) && data.minSubtotal >= 0 && data.minSubtotal <= 500000 &&
         data.active is bool &&
         data.description is string && data.description.size() <= 120 &&
-        (!('campaignType' in data) || data.campaignType in ['general', 'retention_30d', 'birthday_20', 'manual']) &&
+        (!('campaignType' in data) || data.campaignType in ['general', 'retention_30d', 'birthday_20', 'review_reward', 'manual']) &&
         (!('status' in data) || data.status in ['active', 'redeemed', 'expired', 'paused']) &&
         (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
         (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120)) &&
@@ -339,7 +364,73 @@ service cloud.firestore {
         (!('redeemedOrderNumber' in data) || (data.redeemedOrderNumber is string && data.redeemedOrderNumber.size() <= 24)) &&
         (!('redeemedByPaymentRef' in data) || (data.redeemedByPaymentRef is string && data.redeemedByPaymentRef.size() <= 80)) &&
         (!('campaignRunKey' in data) || (data.campaignRunKey is string && data.campaignRunKey.size() <= 160)) &&
+        (!('reviewOrderLookupKey' in data) || (data.reviewOrderLookupKey is string && data.reviewOrderLookupKey.size() <= 64)) &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidReviewCollectionSettings(data) {
+      return data.keys().hasAll([
+          'enabled', 'preferredChannel', 'reminderEnabled', 'reminderDelayDays',
+          'rewardEnabled', 'rewardDiscountPercent', 'rewardExpiryDays'
+        ]) &&
+        data.keys().hasOnly([
+          'enabled', 'preferredChannel', 'reminderEnabled', 'reminderDelayDays',
+          'rewardEnabled', 'rewardDiscountPercent', 'rewardExpiryDays', 'rewardMinSubtotal',
+          'whatsappInitialTemplate', 'whatsappReminderTemplate', 'updatedBy', 'updatedAtIso', 'updatedAt'
+        ]) &&
+        data.enabled is bool &&
+        data.preferredChannel in ['whatsapp_and_email', 'email', 'whatsapp'] &&
+        data.reminderEnabled is bool &&
+        data.reminderDelayDays is int && data.reminderDelayDays >= 1 && data.reminderDelayDays <= 30 &&
+        data.rewardEnabled is bool &&
+        (data.rewardDiscountPercent is int || data.rewardDiscountPercent is float) &&
+        data.rewardDiscountPercent >= 1 && data.rewardDiscountPercent <= 30 &&
+        data.rewardExpiryDays is int && data.rewardExpiryDays >= 1 && data.rewardExpiryDays <= 180 &&
+        (!('rewardMinSubtotal' in data) || ((data.rewardMinSubtotal is int || data.rewardMinSubtotal is float) && data.rewardMinSubtotal >= 0 && data.rewardMinSubtotal <= 500000)) &&
+        (!('whatsappInitialTemplate' in data) || (data.whatsappInitialTemplate is string && data.whatsappInitialTemplate.size() <= 100)) &&
+        (!('whatsappReminderTemplate' in data) || (data.whatsappReminderTemplate is string && data.whatsappReminderTemplate.size() <= 100)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 120)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 40)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidReviewCollectionRequest(data) {
+      return data.keys().hasAll([
+          'orderId', 'orderNumber', 'customerId', 'customerName',
+          'primaryProductId', 'directReviewUrl', 'deliveredAtIso', 'status', 'reminderCount'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'orderNumber', 'orderLookupKey', 'customerId', 'customerName',
+          'customerEmail', 'customerPhone', 'primaryProductId', 'primaryProductName',
+          'productIds', 'directReviewUrl', 'deliveredAtIso', 'status',
+          'initialSentAtIso', 'initialChannel', 'initialDetail',
+          'reminderCount', 'reminderSentAtIso', 'reminderChannel', 'reminderDetail',
+          'respondedAtIso', 'reviewId', 'rewardCouponCode', 'updatedAt'
+        ]) &&
+        data.orderId is string && data.orderId.size() <= 128 &&
+        data.orderNumber is string && data.orderNumber.matches('^BC-[0-9]{6}$') &&
+        (!('orderLookupKey' in data) || (data.orderLookupKey is string && data.orderLookupKey.size() <= 64)) &&
+        data.customerId is string && data.customerId.size() <= 128 &&
+        data.customerName is string && data.customerName.size() <= 80 &&
+        (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120)) &&
+        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 24)) &&
+        data.primaryProductId is string && data.primaryProductId.size() <= 64 &&
+        (!('primaryProductName' in data) || (data.primaryProductName is string && data.primaryProductName.size() <= 100)) &&
+        (!('productIds' in data) || (data.productIds is list && data.productIds.size() <= 20)) &&
+        data.directReviewUrl is string && data.directReviewUrl.size() <= 400 &&
+        data.deliveredAtIso is string && data.deliveredAtIso.size() <= 40 &&
+        data.status in ['pending', 'initial_sent', 'reminded', 'completed', 'opt_out', 'failed'] &&
+        (!('initialSentAtIso' in data) || (data.initialSentAtIso is string && data.initialSentAtIso.size() <= 40)) &&
+        (!('initialChannel' in data) || data.initialChannel in ['whatsapp', 'email', 'both', 'none']) &&
+        (!('initialDetail' in data) || (data.initialDetail is string && data.initialDetail.size() <= 240)) &&
+        data.reminderCount is int && data.reminderCount >= 0 && data.reminderCount <= 1 &&
+        (!('reminderSentAtIso' in data) || (data.reminderSentAtIso is string && data.reminderSentAtIso.size() <= 40)) &&
+        (!('reminderChannel' in data) || data.reminderChannel in ['whatsapp', 'email', 'both', 'none']) &&
+        (!('reminderDetail' in data) || (data.reminderDetail is string && data.reminderDetail.size() <= 240)) &&
+        (!('respondedAtIso' in data) || (data.respondedAtIso is string && data.respondedAtIso.size() <= 40)) &&
+        (!('reviewId' in data) || (data.reviewId is string && data.reviewId.size() <= 128)) &&
+        (!('rewardCouponCode' in data) || (data.rewardCouponCode is string && data.rewardCouponCode.size() <= 32)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidLoyaltySettings(data) {
@@ -504,7 +595,7 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(productId);
     }
 
-    // --- Reviews (Automatic Verified Buyer tied to real delivered orderLookup record) ---
+    // --- Reviews (Verified purchases tied to delivered orderLookup record; moderation, photo moderation, reporting, helpful votes) ---
     match /reviews/{reviewId} {
       allow get: if isValidId(reviewId);
       allow list: if true;
@@ -512,14 +603,21 @@ service cloud.firestore {
         isValidId(reviewId) &&
         isValidReview(incoming()) &&
         incoming().createdAt == request.time &&
+        (!('helpfulCount' in incoming()) || incoming().helpfulCount == 0) &&
+        (!('reportedCount' in incoming()) || incoming().reportedCount == 0) &&
         (
+          isAdmin() ||
           (
             isVerifiedUser() &&
             incoming().authorUid == request.auth.uid &&
-            incoming().verifiedBuyer == false
+            incoming().verifiedBuyer == false &&
+            (!('hidden' in incoming()) || incoming().hidden == false) &&
+            (!('moderationStatus' in incoming()) || incoming().moderationStatus == 'pending')
           ) ||
           (
             incoming().verifiedBuyer == true &&
+            (!('hidden' in incoming()) || incoming().hidden == false) &&
+            (!('moderationStatus' in incoming()) || incoming().moderationStatus in ['approved', 'pending']) &&
             incoming().orderLookupKey is string &&
             incoming().orderLookupKey.matches('^[a-f0-9]{64}$') &&
             reviewId == incoming().orderLookupKey + '_' + incoming().productId &&
@@ -532,7 +630,6 @@ service cloud.firestore {
       );
       allow update: if (
         isValidReview(incoming()) &&
-        isVerifiedUser() &&
         isValidId(reviewId) &&
         incoming().authorUid == existing().authorUid &&
         incoming().createdAt == existing().createdAt &&
@@ -540,11 +637,59 @@ service cloud.firestore {
         (
           (
             isAdmin() &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['hidden', 'comment'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'hidden', 'comment', 'title', 'moderationStatus', 'mediaModerationStatus',
+              'mediaUrls', 'photoUrl', 'reportedCount', 'lastReportReason',
+              'moderatedBy', 'moderatedAtIso', 'rewardCouponCode', 'reviewLanguage'
+            ])
           ) ||
           (
+            isVerifiedUser() &&
             existing().authorUid == request.auth.uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['authorName', 'rating', 'comment', 'photoUrl'])
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'authorName', 'rating', 'title', 'comment', 'city', 'photoUrl',
+              'mediaUrls', 'mediaModerationStatus', 'reviewLanguage', 'moderationStatus'
+            ]) &&
+            (!('moderationStatus' in incoming()) || incoming().moderationStatus == 'pending' || incoming().moderationStatus == existing().moderationStatus)
+          ) ||
+          (
+            (!('hidden' in existing()) || existing().hidden == false) &&
+            incoming().authorName == existing().authorName &&
+            incoming().productId == existing().productId &&
+            incoming().productName == existing().productName &&
+            incoming().rating == existing().rating &&
+            incoming().comment == existing().comment &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['helpfulCount']) &&
+            incoming().helpfulCount is int &&
+            (
+              ('helpfulCount' in existing() && existing().helpfulCount is int && incoming().helpfulCount == existing().helpfulCount + 1) ||
+              (!('helpfulCount' in existing()) && incoming().helpfulCount == 1)
+            )
+          ) ||
+          (
+            (!('hidden' in existing()) || existing().hidden == false) &&
+            incoming().authorName == existing().authorName &&
+            incoming().productId == existing().productId &&
+            incoming().productName == existing().productName &&
+            incoming().rating == existing().rating &&
+            incoming().comment == existing().comment &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['reportedCount', 'lastReportReason', 'moderationStatus']) &&
+            incoming().moderationStatus == 'reported' &&
+            incoming().lastReportReason is string &&
+            incoming().lastReportReason.size() >= 3 &&
+            incoming().lastReportReason.size() <= 160 &&
+            incoming().reportedCount is int &&
+            (
+              ('reportedCount' in existing() && existing().reportedCount is int && incoming().reportedCount == existing().reportedCount + 1) ||
+              (!('reportedCount' in existing()) && incoming().reportedCount == 1)
+            )
+          ) ||
+          (
+            existing().verifiedBuyer == true &&
+            (!('rewardCouponCode' in existing()) || existing().rewardCouponCode == '') &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['rewardCouponCode']) &&
+            incoming().rewardCouponCode is string &&
+            incoming().rewardCouponCode.matches('^REV[0-9]{6}$')
           )
         )
       );
@@ -722,10 +867,37 @@ service cloud.firestore {
         )
       );
       allow create: if (
-        isAdmin() &&
         isValidId(code) &&
         isValidCoupon(incoming(), code) &&
-        incoming().updatedAt == request.time
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Deterministic 1-per-order gratitude coupon for any verified review (1-5 stars)
+            incoming().campaignType == 'review_reward' &&
+            incoming().type == 'percent' &&
+            incoming().active == true &&
+            incoming().status == 'active' &&
+            incoming().oneTimeUse == true &&
+            incoming().reviewOrderLookupKey is string &&
+            incoming().reviewOrderLookupKey.matches('^[a-f0-9]{64}$') &&
+            exists(/databases/$(database)/documents/orderLookups/$(incoming().reviewOrderLookupKey)) &&
+            get(/databases/$(database)/documents/orderLookups/$(incoming().reviewOrderLookupKey)).data.status == 'delivered' &&
+            get(/databases/$(database)/documents/orderLookups/$(incoming().reviewOrderLookupKey)).data.returnStatus != 'refunded' &&
+            code == 'REV' + get(/databases/$(database)/documents/orderLookups/$(incoming().reviewOrderLookupKey)).data.orderNumber[3:9] &&
+            (
+              (
+                exists(/databases/$(database)/documents/reviewCollectionSettings/default) &&
+                get(/databases/$(database)/documents/reviewCollectionSettings/default).data.rewardEnabled == true &&
+                incoming().value <= get(/databases/$(database)/documents/reviewCollectionSettings/default).data.rewardDiscountPercent
+              ) ||
+              (
+                !exists(/databases/$(database)/documents/reviewCollectionSettings/default) &&
+                incoming().value <= 15
+              )
+            )
+          )
+        )
       );
       allow update: if (
         isValidId(code) &&
@@ -813,7 +985,7 @@ service cloud.firestore {
         isValidId(eventId) &&
         incoming().keys().hasAll(['eventId', 'eventType', 'recipient', 'subject', 'status', 'provider', 'attempts', 'sentBy', 'createdAtIso', 'updatedAtIso']) &&
         incoming().eventId is string && incoming().eventId.size() <= 120 &&
-        incoming().eventType in ['customer_welcome', 'order_confirmation', 'payment_confirmation', 'order_processing', 'order_packed', 'order_dispatched', 'out_for_delivery', 'order_delivered', 'feedback_followup', 'test_ping'] &&
+        incoming().eventType in ['customer_welcome', 'order_confirmation', 'payment_confirmation', 'order_processing', 'order_packed', 'order_dispatched', 'out_for_delivery', 'order_delivered', 'feedback_followup', 'review_request', 'review_reminder', 'test_ping'] &&
         incoming().recipient is string && incoming().recipient.size() <= 120 &&
         incoming().subject is string && incoming().subject.size() <= 200 &&
         incoming().status in ['queued', 'accepted', 'delivered', 'bounced', 'failed', 'skipped', 'not_configured'] &&
@@ -925,6 +1097,48 @@ service cloud.firestore {
         isAdmin() &&
         isValidId(logId) &&
         isValidLoyaltyLog(incoming())
+      );
+      allow delete: if false;
+    }
+
+    // --- Automated Review Collection Requests (Admin full; verified reviewer marks completed only) ---
+    match /reviewCollectionRequests/{reqId} {
+      allow get, list: if isAdmin();
+      allow create: if (
+        isAdmin() &&
+        isValidId(reqId) &&
+        isValidReviewCollectionRequest(incoming())
+      );
+      allow update: if (
+        isValidId(reqId) &&
+        isValidReviewCollectionRequest(incoming()) &&
+        (
+          isAdmin() ||
+          (
+            'orderLookupKey' in existing() &&
+            existing().orderLookupKey is string &&
+            existing().orderLookupKey.matches('^[a-f0-9]{64}$') &&
+            incoming().orderLookupKey == existing().orderLookupKey &&
+            exists(/databases/$(database)/documents/orderLookups/$(incoming().orderLookupKey)) &&
+            incoming().status == 'completed' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'respondedAtIso', 'reviewId', 'rewardCouponCode', 'updatedAt'
+            ])
+          )
+        )
+      );
+      allow delete: if isAdmin() && isValidId(reqId);
+    }
+
+    // --- Automated Review Collection & Reward Settings (Public get of 'default' only; Admin write) ---
+    match /reviewCollectionSettings/{settingId} {
+      allow get: if isValidId(settingId) && settingId == 'default';
+      allow list: if isAdmin();
+      allow create, update: if (
+        isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'default' &&
+        isValidReviewCollectionSettings(incoming())
       );
       allow delete: if false;
     }

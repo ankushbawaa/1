@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
 import {
   collection,
@@ -19,7 +19,6 @@ import {
   Download,
   ExternalLink,
   Eye,
-  EyeOff,
   LogOut,
   Printer,
   RefreshCw,
@@ -51,7 +50,6 @@ import {
   RazorpayPaymentMethodKey,
   ReturnRequestRecord,
   ReturnStatus,
-  ReviewRecord,
   StoreSettings,
   formatINR,
   formatINRDec,
@@ -63,7 +61,9 @@ import { LoyaltyRewardsDashboard } from './LoyaltyRewardsDashboard';
 import { CustomerLoyaltyPreferencesCard } from './CustomerLoyaltyPreferencesCard';
 import { WorkspaceManager } from './WorkspaceManager';
 import { VirtualTryOnManager } from './VirtualTryOnManager';
+import { ReviewManagementDashboard } from './ReviewManagementDashboard';
 import { buildOrderEmailVars, triggerLifecycleEmail } from '../lib/emailAutomation';
+import { dispatchInitialReviewRequestOnDelivery } from '../lib/reviewCollection';
 
 interface SubscriberRow {
   id: string;
@@ -189,10 +189,6 @@ export function OrdersAdminDrawer({
   const [gstErr, setGstErr] = useState('');
   const [gstSaving, setGstSaving] = useState(false);
   const [invoices, setInvoices] = useState<InvoiceRecord[]>([]);
-
-  // Reviews moderation state
-  const [reviews, setReviews] = useState<ReviewRecord[]>([]);
-  const [reviewsLoading, setReviewsLoading] = useState(false);
 
   // Automation (Integrations, Notifications, Couriers, Logs) state
   const [integrations, setIntegrations] = useState<IntegrationStatus | null>(null);
@@ -365,36 +361,6 @@ export function OrdersAdminDrawer({
     };
   }, [open, isAdmin, activeTab, refreshTick]);
 
-  // Load Reviews for moderation
-  useEffect(() => {
-    if (!open || !isAdmin || activeTab !== 'reviews') return;
-    let cancelled = false;
-    const loadReviews = async () => {
-      setReviewsLoading(true);
-      try {
-        const snap = await getDocs(
-          query(collection(db, 'reviews'), orderBy('createdAt', 'desc'), limit(80))
-        );
-        if (!cancelled) {
-          setReviews(
-            snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<ReviewRecord, 'id'>),
-            }))
-          );
-        }
-      } catch {
-        // Non-blocking
-      } finally {
-        if (!cancelled) setReviewsLoading(false);
-      }
-    };
-    void loadReviews();
-    return () => {
-      cancelled = true;
-    };
-  }, [open, isAdmin, activeTab]);
-
   // Load Automation status, settings, logs
   useEffect(() => {
     if (!open || !isAdmin || activeTab !== 'automation') return;
@@ -480,13 +446,6 @@ export function OrdersAdminDrawer({
       cancelled = true;
     };
   }, [open, isAdmin, activeTab]);
-
-  const reviewSummary = useMemo(() => {
-    const count = reviews.length;
-    const verifiedCount = reviews.filter((r) => r.verifiedBuyer).length;
-    const avg = count > 0 ? reviews.reduce((s, r) => s + r.rating, 0) / count : 0;
-    return { count, verifiedCount, avg };
-  }, [reviews]);
 
   if (!open) return null;
 
@@ -644,6 +603,13 @@ export function OrdersAdminDrawer({
             performedBy: user?.email || 'master_admin',
           });
         }
+      }
+      if (nextStatus === 'delivered') {
+        void dispatchInitialReviewRequestOnDelivery({
+          ...order,
+          status: 'delivered',
+          deliveryDate: new Date().toLocaleDateString('en-IN'),
+        });
       }
     } catch (err) {
       setErrorMsg('Could not update order status.');
@@ -892,27 +858,6 @@ export function OrdersAdminDrawer({
       handleFirestoreError(err, OperationType.WRITE, 'gstSettings/public');
     } finally {
       setGstSaving(false);
-    }
-  };
-
-  const handleToggleReviewHidden = async (review: ReviewRecord) => {
-    try {
-      const nextHidden = !review.hidden;
-      await updateDoc(doc(db, 'reviews', review.id), { hidden: nextHidden });
-      setReviews((prev) =>
-        prev.map((r) => (r.id === review.id ? { ...r, hidden: nextHidden } : r))
-      );
-    } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `reviews/${review.id}`);
-    }
-  };
-
-  const handleDeleteReview = async (reviewId: string) => {
-    try {
-      await deleteDoc(doc(db, 'reviews', reviewId));
-      setReviews((prev) => prev.filter((r) => r.id !== reviewId));
-    } catch (err) {
-      handleFirestoreError(err, OperationType.DELETE, `reviews/${reviewId}`);
     }
   };
 
@@ -1497,97 +1442,10 @@ export function OrdersAdminDrawer({
                   </div>
                 </div>
               ) : activeTab === 'reviews' && isAdmin ? (
-                <div className="space-y-5">
-                  <div className="bg-[#FFFFFF] border border-[#DDD8CF] p-4 flex flex-wrap items-center justify-between gap-4">
-                    <div>
-                      <h3 className="font-serif text-xl text-[#141311]">
-                        Reviews Moderation
-                      </h3>
-                      <p className="text-xs text-[#5A554E] mt-0.5">
-                        Verified Buyer status is strictly system-verified from delivered orders and cannot be toggled manually.
-                      </p>
-                    </div>
-                    <div className="text-right text-xs text-[#5A554E] tabular-nums">
-                      <p className="font-serif text-2xl text-[#141311]">
-                        {reviewSummary.avg.toFixed(1)} / 5
-                      </p>
-                      <p>
-                        {reviewSummary.verifiedCount} verified · {reviewSummary.count} total
-                      </p>
-                    </div>
-                  </div>
-
-                  {reviewsLoading ? (
-                    <p className="text-sm text-[#5A554E] py-8 text-center">
-                      Loading reviews…
-                    </p>
-                  ) : reviews.length === 0 ? (
-                    <p className="text-xs text-[#5A554E]">No reviews submitted yet.</p>
-                  ) : (
-                    <div className="divide-y divide-[#DDD8CF] border border-[#DDD8CF] bg-[#FFFFFF]">
-                      {reviews.map((r) => (
-                        <div
-                          key={r.id}
-                          className={`p-4 space-y-2 ${r.hidden ? 'opacity-60 bg-[#F8F6F1]' : ''}`}
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="font-medium text-[#141311]">
-                                {r.authorName}
-                              </span>
-                              <span className="text-[#5A554E]">· {r.productName}</span>
-                              <span className="text-[#8A6D3B] tabular-nums">
-                                · {r.rating}★
-                              </span>
-                              {r.verifiedBuyer ? (
-                                <span className="inline-flex items-center gap-1 text-[#2B5D3A] border border-[#B8D8C2] bg-[#F3FAF5] px-1.5 py-0.5 text-[10px] font-medium">
-                                  <BadgeCheck className="w-3 h-3" />
-                                  Verified Buyer
-                                  {r.orderNumber ? ` (${r.orderNumber})` : ''}
-                                </span>
-                              ) : (
-                                <span className="text-[10px] px-1.5 py-0.5 border border-[#DDD8CF] text-[#767067]">
-                                  Unverified
-                                </span>
-                              )}
-                              {r.hidden && (
-                                <span className="text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 bg-[#EFEDE7] text-[#5A554E]">
-                                  Hidden
-                                </span>
-                              )}
-                            </div>
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => void handleToggleReviewHidden(r)}
-                                className="inline-flex items-center gap-1 px-2 py-1 border border-[#DDD8CF] text-[11px] text-[#141311] hover:bg-[#EFEDE7]"
-                              >
-                                {r.hidden ? (
-                                  <>
-                                    <Eye className="w-3 h-3" /> Show
-                                  </>
-                                ) : (
-                                  <>
-                                    <EyeOff className="w-3 h-3" /> Hide
-                                  </>
-                                )}
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={`Delete review by ${r.authorName}`}
-                                onClick={() => void handleDeleteReview(r.id)}
-                                className="p-1.5 text-[#767067] hover:text-[#8C2D2D]"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                          <p className="text-xs text-[#141311] leading-relaxed">{r.comment}</p>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <ReviewManagementDashboard
+                  orders={orders}
+                  adminEmail={user?.email || ADMIN_EMAIL}
+                />
               ) : activeTab === 'workspace' && isAdmin ? (
                 <WorkspaceManager
                   user={user}

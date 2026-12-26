@@ -50,6 +50,7 @@ import {
 import { db } from '../lib/firebase';
 import { dispatchOrderNotification } from '../lib/notifications';
 import { buildOrderEmailVars, triggerLifecycleEmail } from '../lib/emailAutomation';
+import { dispatchInitialReviewRequestOnDelivery } from '../lib/reviewCollection';
 import {
   InvoiceRecord,
   OmsSectionKey,
@@ -597,6 +598,11 @@ export function OrderManagementDashboard({
           performedBy: user?.email || 'staff',
         });
       }
+      void dispatchInitialReviewRequestOnDelivery({
+        ...order,
+        status: nextStatus,
+        deliveryDate: todayFormatted,
+      });
     }
   };
 

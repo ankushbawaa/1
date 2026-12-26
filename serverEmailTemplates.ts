@@ -18,6 +18,8 @@ export type ServerEmailEventKey =
   | 'out_for_delivery'
   | 'order_delivered'
   | 'feedback_followup'
+  | 'review_request'
+  | 'review_reminder'
   | 'test_ping';
 
 export interface EmailTemplateVars {
@@ -27,6 +29,7 @@ export interface EmailTemplateVars {
   orderDate?: string;
   orderTotal?: string | number;
   itemsSummary?: string;
+  productName?: string;
   paymentStatus?: string;
   paymentMethod?: string;
   paymentRef?: string;
@@ -39,6 +42,8 @@ export interface EmailTemplateVars {
   trackingUrl?: string;
   deliveryAddress?: string;
   feedbackUrl?: string;
+  reviewUrl?: string;
+  rewardNote?: string;
   siteUrl?: string;
   accountUrl?: string;
   supportEmail?: string;
@@ -101,9 +106,9 @@ interface TemplateDefinition {
   defaultSubject: string;
   defaultBody: string;
   ctaLabel?: string;
-  ctaUrlKey?: 'siteUrl' | 'accountUrl' | 'trackingUrl' | 'invoiceUrl' | 'feedbackUrl';
+  ctaUrlKey?: 'siteUrl' | 'accountUrl' | 'trackingUrl' | 'invoiceUrl' | 'feedbackUrl' | 'reviewUrl';
   secondaryCtaLabel?: string;
-  secondaryCtaUrlKey?: 'siteUrl' | 'accountUrl' | 'trackingUrl' | 'invoiceUrl' | 'feedbackUrl';
+  secondaryCtaUrlKey?: 'siteUrl' | 'accountUrl' | 'trackingUrl' | 'invoiceUrl' | 'feedbackUrl' | 'reviewUrl';
   showDetailsBox?: (v: NormalizedVars) => Array<{ label: string; value: string }>;
   isOptionalMarketing?: boolean;
 }
@@ -115,6 +120,7 @@ interface NormalizedVars {
   orderDate: string;
   orderTotal: string;
   itemsSummary: string;
+  productName: string;
   paymentStatus: string;
   paymentMethod: string;
   paymentRef: string;
@@ -127,6 +133,8 @@ interface NormalizedVars {
   trackingUrl: string;
   deliveryAddress: string;
   feedbackUrl: string;
+  reviewUrl: string;
+  rewardNote: string;
   siteUrl: string;
   accountUrl: string;
   supportEmail: string;
@@ -144,6 +152,7 @@ function interpolateText(template: string, vars: NormalizedVars): string {
     orderDate: vars.orderDate,
     orderTotal: vars.orderTotal,
     itemsSummary: vars.itemsSummary,
+    productName: vars.productName,
     paymentStatus: vars.paymentStatus,
     paymentMethod: vars.paymentMethod,
     paymentRef: vars.paymentRef,
@@ -160,6 +169,8 @@ function interpolateText(template: string, vars: NormalizedVars): string {
     trackingUrl: vars.trackingUrl,
     invoiceUrl: vars.invoiceUrl,
     feedbackUrl: vars.feedbackUrl,
+    reviewUrl: vars.reviewUrl,
+    rewardNote: vars.rewardNote,
   };
   return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_match, key: string) =>
     Object.prototype.hasOwnProperty.call(map, key) ? map[key] : ''
@@ -407,6 +418,61 @@ const DEFAULT_TEMPLATES: Record<ServerEmailEventKey, TemplateDefinition> = {
       ].filter((r) => Boolean(r.value)),
     isOptionalMarketing: true,
   },
+  review_request: {
+    kicker: 'Your Honest Impressions',
+    heading: 'How Do You Love Your New Piece?',
+    defaultSubject: 'How did you find your {{productName}}? – Bawa & Co. #{{orderNumber}}',
+    defaultBody: [
+      'Dear {{customerName}},',
+      '',
+      'Your Bawa & Co. piece ({{productName}}) from order #{{orderNumber}} was delivered safely.',
+      '',
+      'We would be delighted to hear your honest experience — whether in English or Hinglish — along with photos of how you styled it.',
+      '',
+      '{{rewardNote}}',
+      '',
+      'With love,',
+      'Team Bawa & Co.',
+      'Elegance in Every Detail.',
+    ].join('\n'),
+    ctaLabel: 'Write Product Review',
+    ctaUrlKey: 'reviewUrl',
+    secondaryCtaLabel: 'General Feedback',
+    secondaryCtaUrlKey: 'feedbackUrl',
+    showDetailsBox: (v) =>
+      [
+        { label: 'Order ID', value: v.orderNumber },
+        { label: 'Jewellery Piece', value: v.productName },
+        { label: 'Delivered On', value: v.deliveryDate },
+      ].filter((r) => Boolean(r.value)),
+    isOptionalMarketing: true,
+  },
+  review_reminder: {
+    kicker: 'One Polite Reminder',
+    heading: 'Share Your Honest Review',
+    defaultSubject: 'Gentle reminder to review {{productName}} – Bawa & Co. #{{orderNumber}}',
+    defaultBody: [
+      'Dear {{customerName}},',
+      '',
+      'Just one polite reminder in case our previous note slipped past your inbox.',
+      '',
+      'Your candid feedback on {{productName}} (in English or Hinglish, with or without photos) helps fellow jewellery lovers choose with confidence.',
+      '',
+      '{{rewardNote}}',
+      '',
+      'With gratitude,',
+      'Team Bawa & Co.',
+      'Elegance in Every Detail.',
+    ].join('\n'),
+    ctaLabel: 'Leave Honest Review',
+    ctaUrlKey: 'reviewUrl',
+    showDetailsBox: (v) =>
+      [
+        { label: 'Order ID', value: v.orderNumber },
+        { label: 'Jewellery Piece', value: v.productName },
+      ].filter((r) => Boolean(r.value)),
+    isOptionalMarketing: true,
+  },
   test_ping: {
     kicker: 'Configuration Test',
     heading: 'Bawa & Co. Email Service Verified',
@@ -447,6 +513,7 @@ export function renderCustomerEmail(
     ? `${siteUrl.replace(/\/$/, '')}/#feedback?order=${encodeURIComponent(orderNumber)}&name=${encodeURIComponent(customerName)}`
     : `${siteUrl.replace(/\/$/, '')}/#feedback`;
 
+  const feedbackUrl = sanitizeEmailUrl(rawVars.feedbackUrl, defaultFeedbackUrl);
   const normalized: NormalizedVars = {
     customerName,
     customerEmail: String(rawVars.customerEmail || '').trim().slice(0, 120),
@@ -454,6 +521,7 @@ export function renderCustomerEmail(
     orderDate: String(rawVars.orderDate || new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })).trim().slice(0, 60),
     orderTotal: formatInrSafe(rawVars.orderTotal),
     itemsSummary: String(rawVars.itemsSummary || '').trim().slice(0, 500),
+    productName: String(rawVars.productName || 'Bawa & Co. Jewellery').trim().slice(0, 100),
     paymentStatus: String(rawVars.paymentStatus || '').trim().slice(0, 60),
     paymentMethod: String(rawVars.paymentMethod || '').trim().slice(0, 60),
     paymentRef: String(rawVars.paymentRef || '').trim().slice(0, 80),
@@ -465,7 +533,14 @@ export function renderCustomerEmail(
     deliveryDate: String(rawVars.deliveryDate || '').trim().slice(0, 60),
     trackingUrl: sanitizeEmailUrl(rawVars.trackingUrl, defaultTrackingUrl),
     deliveryAddress: String(rawVars.deliveryAddress || '').trim().slice(0, 320),
-    feedbackUrl: sanitizeEmailUrl(rawVars.feedbackUrl, defaultFeedbackUrl),
+    feedbackUrl,
+    reviewUrl: sanitizeEmailUrl(rawVars.reviewUrl, feedbackUrl),
+    rewardNote: String(
+      rawVars.rewardNote ||
+        'Every verified review receives an instant thank-you appreciation code regardless of star rating.'
+    )
+      .trim()
+      .slice(0, 240),
     siteUrl,
     accountUrl: sanitizeEmailUrl(rawVars.accountUrl, `${siteUrl.replace(/\/$/, '')}/#account`),
     supportEmail: String(rawVars.supportEmail || process.env.EMAIL_REPLY_TO || process.env.EMAIL_FROM || 'care@bawa.co').trim().slice(0, 120),

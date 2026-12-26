@@ -2028,7 +2028,9 @@ app.post('/api/email/send', async (req: Request, res: Response) => {
       eventKey === 'order_dispatched' ||
       eventKey === 'out_for_delivery' ||
       eventKey === 'order_delivered' ||
-      eventKey === 'feedback_followup') &&
+      eventKey === 'feedback_followup' ||
+      eventKey === 'review_request' ||
+      eventKey === 'review_reminder') &&
     !/^BC-[0-9]{6}$/.test(orderNumber)
   ) {
     res.status(400).json({
@@ -2461,6 +2463,211 @@ app.post('/api/loyalty/unsubscribe', async (req: Request, res: Response) => {
     unsubscribed: true,
     email,
     message: 'You have been unsubscribed from Bawa & Co. promotional emails.',
+  });
+});
+
+app.post('/api/reviews/send-collection', async (req: Request, res: Response) => {
+  const ip = req.ip || 'local';
+  if (!checkRateLimit(notifyRateLog, ip, 30)) {
+    res.status(429).json({ error: 'Rate limit exceeded.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    orderNumber?: string;
+    stage?: 'initial' | 'reminder';
+    customerName?: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    productName?: string;
+    deliveryDate?: string;
+    reviewUrl?: string;
+    feedbackUrl?: string;
+    siteUrl?: string;
+    rewardNote?: string;
+    preferredChannel?: 'whatsapp_and_email' | 'email' | 'whatsapp';
+    whatsappOptIn?: boolean;
+    marketingOptOut?: boolean;
+  };
+
+  const orderNumber = String(body.orderNumber || '').trim();
+  if (!/^BC-[0-9]{6}$/.test(orderNumber)) {
+    res.status(400).json({ error: 'Valid Order ID (BC-XXXXXX) is required.' });
+    return;
+  }
+
+  const stage = body.stage === 'reminder' ? 'reminder' : 'initial';
+  const customerName = String(body.customerName || 'Valued Client').trim().slice(0, 80);
+  const customerEmail = String(body.customerEmail || '').trim().slice(0, 120);
+  const customerPhoneDigits = String(body.customerPhone || '').replace(/\D/g, '');
+  const normalizedWaPhone =
+    customerPhoneDigits.length === 10 ? `91${customerPhoneDigits}` : customerPhoneDigits;
+  const productName = String(body.productName || 'Bawa & Co. Jewellery').trim().slice(0, 100);
+  const rawReviewUrl = String(body.reviewUrl || '').trim();
+  const safeReviewUrl =
+    rawReviewUrl.startsWith('https://') || rawReviewUrl.startsWith('http://')
+      ? rawReviewUrl
+      : '';
+  const preferredChannel = body.preferredChannel || 'whatsapp_and_email';
+  const wantEmail = preferredChannel === 'whatsapp_and_email' || preferredChannel === 'email';
+  const wantWhatsapp = preferredChannel === 'whatsapp_and_email' || preferredChannel === 'whatsapp';
+
+  if (body.marketingOptOut === true) {
+    res.json({
+      orderNumber,
+      stage,
+      email: { channel: 'email', status: 'skipped', detail: 'Customer opted out of follow-up communications.' },
+      whatsapp: { channel: 'whatsapp', status: 'skipped', detail: 'Customer opted out of follow-up communications.' },
+    });
+    return;
+  }
+
+  let emailOutcome: {
+    channel: 'email';
+    status: 'sent' | 'skipped' | 'not_configured' | 'failed';
+    detail: string;
+    messageId?: string;
+  } = {
+    channel: 'email',
+    status: 'skipped',
+    detail: 'Email channel not selected.',
+  };
+
+  if (wantEmail) {
+    if (!customerEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(customerEmail)) {
+      emailOutcome = {
+        channel: 'email',
+        status: 'skipped',
+        detail: 'No valid email address on order.',
+      };
+    } else {
+      const eventKey: ServerEmailEventKey = stage === 'reminder' ? 'review_reminder' : 'review_request';
+      const rendered = renderCustomerEmail(eventKey, {
+        customerName,
+        customerEmail,
+        orderNumber,
+        productName,
+        deliveryDate: String(body.deliveryDate || '').slice(0, 40),
+        reviewUrl: safeReviewUrl || undefined,
+        feedbackUrl: body.feedbackUrl,
+        siteUrl: body.siteUrl,
+        rewardNote: body.rewardNote,
+      });
+      const tx = await sendTransactionalEmail({
+        eventId: `review_${stage}_${orderNumber}`,
+        to: customerEmail,
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+        tags: [
+          { name: 'event', value: eventKey },
+          { name: 'order', value: orderNumber },
+        ],
+      });
+      emailOutcome = {
+        channel: 'email',
+        status:
+          tx.status === 'accepted'
+            ? 'sent'
+            : tx.status === 'not_configured'
+              ? 'not_configured'
+              : tx.status === 'skipped'
+                ? 'skipped'
+                : 'failed',
+        detail: tx.detail,
+        messageId: tx.messageId,
+      };
+    }
+  }
+
+  let whatsappOutcome: {
+    channel: 'whatsapp';
+    status: 'sent' | 'skipped' | 'not_configured' | 'failed';
+    detail: string;
+    messageId?: string;
+  } = {
+    channel: 'whatsapp',
+    status: 'skipped',
+    detail: 'WhatsApp channel not selected.',
+  };
+
+  if (wantWhatsapp) {
+    if (body.whatsappOptIn === false) {
+      whatsappOutcome = {
+        channel: 'whatsapp',
+        status: 'skipped',
+        detail: 'Customer did not opt in to WhatsApp updates.',
+      };
+    } else if (normalizedWaPhone.length < 11) {
+      whatsappOutcome = {
+        channel: 'whatsapp',
+        status: 'skipped',
+        detail: 'Invalid phone number for WhatsApp.',
+      };
+    } else {
+      const wa = getWhatsAppConfig();
+      if (!wa) {
+        whatsappOutcome = {
+          channel: 'whatsapp',
+          status: 'not_configured',
+          detail: 'WHATSAPP_TOKEN and WHATSAPP_PHONE_NUMBER_ID are not configured.',
+        };
+      } else {
+        try {
+          const waBody =
+            stage === 'reminder'
+              ? `Namaste ${customerName}, just a gentle reminder from Bawa & Co. – Maison Aurelle regarding your ${productName} (Order ${orderNumber}). Share your honest review (English or Hinglish) & upload a photo here: ${safeReviewUrl || body.siteUrl || ''}`
+              : `Namaste ${customerName}, thank you for receiving ${productName} (Order ${orderNumber}) from Bawa & Co. – Maison Aurelle! We'd love your honest review (with photo) here: ${safeReviewUrl || body.siteUrl || ''}`;
+          const waRes = await fetch(
+            `https://graph.facebook.com/v19.0/${encodeURIComponent(wa.phoneNumberId)}/messages`,
+            {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${wa.token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                messaging_product: 'whatsapp',
+                to: normalizedWaPhone,
+                type: 'text',
+                text: { preview_url: true, body: waBody.slice(0, 900) },
+              }),
+            }
+          );
+          const waJson = (await waRes.json().catch(() => ({}))) as {
+            messages?: Array<{ id?: string }>;
+            error?: { message?: string };
+          };
+          if (waRes.ok) {
+            whatsappOutcome = {
+              channel: 'whatsapp',
+              status: 'sent',
+              detail: 'Sent via Meta WhatsApp Cloud API.',
+              messageId: waJson.messages?.[0]?.id,
+            };
+          } else {
+            whatsappOutcome = {
+              channel: 'whatsapp',
+              status: 'failed',
+              detail: waJson.error?.message || `WhatsApp API HTTP ${waRes.status}`,
+            };
+          }
+        } catch (err) {
+          whatsappOutcome = {
+            channel: 'whatsapp',
+            status: 'failed',
+            detail: err instanceof Error ? err.message.slice(0, 180) : 'WhatsApp delivery failed.',
+          };
+        }
+      }
+    }
+  }
+
+  res.json({
+    orderNumber,
+    stage,
+    email: emailOutcome,
+    whatsapp: whatsappOutcome,
   });
 });
 

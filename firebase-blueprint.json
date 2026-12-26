@@ -23,17 +23,34 @@
     },
     "Review": {
       "title": "Review",
-      "description": "Public customer feedback and rating for a jhumka purchase.",
+      "description": "Public customer feedback and rating for a jhumka purchase with moderation, language, media, and reward tracking.",
       "type": "object",
       "properties": {
+        "customerId": { "type": "string", "maxLength": 128 },
         "authorUid": { "type": "string", "maxLength": 128 },
         "authorName": { "type": "string", "minLength": 2, "maxLength": 60 },
         "productId": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "productName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "maxLength": 24 },
+        "orderLookupKey": { "type": "string", "maxLength": 64 },
         "rating": { "type": "number" },
-        "comment": { "type": "string", "minLength": 5, "maxLength": 800 },
+        "title": { "type": "string", "maxLength": 120 },
+        "comment": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "reviewLanguage": { "type": "string", "enum": ["hinglish", "indian_english", "conversational_english", "detailed_english", "short_informal"] },
+        "city": { "type": "string", "maxLength": 60 },
         "photoUrl": { "type": "string", "maxLength": 400 },
+        "mediaUrls": { "type": "array" },
+        "mediaModerationStatus": { "type": "string", "enum": ["none", "pending", "approved", "rejected"] },
+        "moderationStatus": { "type": "string", "enum": ["pending", "approved", "rejected", "reported"] },
         "verifiedBuyer": { "type": "boolean" },
+        "helpfulCount": { "type": "number" },
+        "reportedCount": { "type": "number" },
+        "lastReportReason": { "type": "string", "maxLength": 160 },
+        "rewardCouponCode": { "type": "string", "maxLength": 32 },
+        "moderatedBy": { "type": "string", "maxLength": 120 },
+        "moderatedAtIso": { "type": "string", "maxLength": 40 },
+        "hidden": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["authorUid", "authorName", "productId", "productName", "rating", "comment", "verifiedBuyer", "createdAt"]
@@ -178,7 +195,7 @@
         "minSubtotal": { "type": "number" },
         "active": { "type": "boolean" },
         "description": { "type": "string", "maxLength": 120 },
-        "campaignType": { "type": "string", "enum": ["general", "retention_30d", "birthday_20", "manual"] },
+        "campaignType": { "type": "string", "enum": ["general", "retention_30d", "birthday_20", "review_reward", "manual"] },
         "status": { "type": "string", "enum": ["active", "redeemed", "expired", "paused"] },
         "customerId": { "type": "string", "maxLength": 128 },
         "customerEmail": { "type": "string", "maxLength": 120 },
@@ -194,6 +211,7 @@
         "redeemedOrderNumber": { "type": "string", "maxLength": 24 },
         "redeemedByPaymentRef": { "type": "string", "maxLength": 80 },
         "campaignRunKey": { "type": "string", "maxLength": 160 },
+        "reviewOrderLookupKey": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "type", "value", "minSubtotal", "active", "description", "updatedAt"]
@@ -362,16 +380,69 @@
         "campaignKey", "campaignType", "customerId", "customerName",
         "channel", "recipient", "status", "provider", "attempts", "createdAtIso", "updatedAtIso"
       ]
+    },
+    "ReviewCollectionRequest": {
+      "title": "ReviewCollectionRequest",
+      "description": "Post-delivery automated review request & 1-time polite reminder tracking per delivered order.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "maxLength": 128 },
+        "orderNumber": { "type": "string", "pattern": "^BC-[0-9]{6}$" },
+        "orderLookupKey": { "type": "string", "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "customerEmail": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "primaryProductId": { "type": "string", "maxLength": 64 },
+        "primaryProductName": { "type": "string", "maxLength": 100 },
+        "productIds": { "type": "array" },
+        "directReviewUrl": { "type": "string", "maxLength": 400 },
+        "deliveredAtIso": { "type": "string", "maxLength": 40 },
+        "status": { "type": "string", "enum": ["pending", "initial_sent", "reminded", "completed", "opt_out", "failed"] },
+        "initialSentAtIso": { "type": "string", "maxLength": 40 },
+        "initialChannel": { "type": "string", "enum": ["whatsapp", "email", "both", "none"] },
+        "initialDetail": { "type": "string", "maxLength": 240 },
+        "reminderCount": { "type": "number" },
+        "reminderSentAtIso": { "type": "string", "maxLength": 40 },
+        "reminderChannel": { "type": "string", "enum": ["whatsapp", "email", "both", "none"] },
+        "reminderDetail": { "type": "string", "maxLength": 240 },
+        "respondedAtIso": { "type": "string", "maxLength": 40 },
+        "reviewId": { "type": "string", "maxLength": 128 },
+        "rewardCouponCode": { "type": "string", "maxLength": 32 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "orderNumber", "customerId", "customerName", "primaryProductId", "directReviewUrl", "deliveredAtIso", "status", "reminderCount"]
+    },
+    "ReviewCollectionSettings": {
+      "title": "ReviewCollectionSettings",
+      "description": "Master Admin configuration for automated post-delivery review invitations and unconditional feedback rewards.",
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "preferredChannel": { "type": "string", "enum": ["whatsapp_and_email", "email", "whatsapp"] },
+        "reminderEnabled": { "type": "boolean" },
+        "reminderDelayDays": { "type": "number" },
+        "rewardEnabled": { "type": "boolean" },
+        "rewardDiscountPercent": { "type": "number" },
+        "rewardExpiryDays": { "type": "number" },
+        "rewardMinSubtotal": { "type": "number" },
+        "whatsappInitialTemplate": { "type": "string", "maxLength": 100 },
+        "whatsappReminderTemplate": { "type": "string", "maxLength": 100 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enabled", "preferredChannel", "reminderEnabled", "reminderDelayDays", "rewardEnabled", "rewardDiscountPercent", "rewardExpiryDays"]
     }
   },
   "firestore": {
     "/storeSettings/{settingId}": { "schema": { "$ref": "#/entities/StoreSettings" }, "description": "Public storefront settings doc." },
     "/products/{productId}": { "schema": { "$ref": "#/entities/Product" }, "description": "Public jhumka catalog." },
-    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/Review" }, "description": "Public customer reviews." },
+    "/reviews/{reviewId}": { "schema": { "$ref": "#/entities/Review" }, "description": "Public customer reviews with moderation & reward attribution." },
     "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Private order records (buyer or admin only)." },
     "/publicTracking/{orderNumber}": { "schema": { "$ref": "#/entities/PublicTracking" }, "description": "PII-free public order status mirror." },
     "/awbIndex/{awbNumber}": { "schema": { "$ref": "#/entities/AwbIndex" }, "description": "PII-free AWB -> Order ID lookup." },
-    "/coupons/{code}": { "schema": { "$ref": "#/entities/Coupon" }, "description": "Exact-code promo and personalized loyalty coupons, admin managed with atomic customer redemption." },
+    "/coupons/{code}": { "schema": { "$ref": "#/entities/Coupon" }, "description": "Exact-code promo, loyalty, and verified-feedback coupons with atomic customer redemption." },
     "/newsletterSubscribers/{subId}": { "schema": { "$ref": "#/entities/NewsletterSubscriber" }, "description": "Private list signups (admin read only)." },
     "/orderActivities/{actId}": { "schema": { "$ref": "#/entities/OrderActivity" }, "description": "Immutable order event history and staff accountability audit log." },
     "/staff/{staffId}": { "schema": { "$ref": "#/entities/Staff" }, "description": "Operational staff role permissions." },
@@ -380,6 +451,8 @@
     "/customerFeedback/{feedbackId}": { "schema": { "$ref": "#/entities/CustomerFeedback" }, "description": "Customer feedback submissions pending admin moderation." },
     "/registeredUsers/{uid}": { "schema": { "$ref": "#/entities/RegisteredUser" }, "description": "Per-user profile, DOB, welcome email sentinel & communication preferences." },
     "/loyaltySettings/{settingId}": { "schema": { "$ref": "#/entities/LoyaltySettings" }, "description": "Master Admin configuration for retention & birthday loyalty automation." },
-    "/loyaltyLogs/{logId}": { "schema": { "$ref": "#/entities/LoyaltyLog" }, "description": "Idempotent WhatsApp & Email loyalty campaign delivery audit logs." }
+    "/loyaltyLogs/{logId}": { "schema": { "$ref": "#/entities/LoyaltyLog" }, "description": "Idempotent WhatsApp & Email loyalty campaign delivery audit logs." },
+    "/reviewCollectionRequests/{reqId}": { "schema": { "$ref": "#/entities/ReviewCollectionRequest" }, "description": "Automated post-delivery review invitation and 1-time reminder tracking." },
+    "/reviewCollectionSettings/{settingId}": { "schema": { "$ref": "#/entities/ReviewCollectionSettings" }, "description": "Master Admin settings for post-delivery review collection & unconditional gratitude rewards." }
   }
 }

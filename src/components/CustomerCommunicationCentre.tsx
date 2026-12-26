@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { db } from '../lib/firebase';
 import { recordOrderActivity } from '../lib/orderActivities';
+import { detectReviewLanguage } from '../lib/reviews';
 import {
   buildOrderEmailVars,
   EmailProviderStatus,
@@ -416,17 +417,32 @@ export function CustomerCommunicationCentre({
     }
     setBusyId(fb.id);
     try {
+      const reviewComment = (fb.lovedMost || fb.suggestions || 'Loved my Bawa & Co. jewellery!').slice(0, 1500);
+      const nowIso = new Date().toISOString();
       const reviewPayload: Record<string, unknown> = {
+        customerId: fb.orderNumber,
         authorUid: 'verified_order_feedback',
         authorName: fb.customerName.slice(0, 60),
         productId: fb.orderNumber,
         productName: `Order ${fb.orderNumber}`,
-        rating: fb.overallRating,
-        comment: (fb.lovedMost || fb.suggestions || 'Loved my Bawa & Co. jewellery!').slice(0, 800),
+        orderNumber: fb.orderNumber,
+        rating: Math.max(1, Math.min(5, Math.round(Number(fb.overallRating) || 5))),
+        comment: reviewComment,
+        reviewLanguage: detectReviewLanguage(reviewComment),
+        moderationStatus: 'approved',
+        mediaModerationStatus: fb.photoUrl ? 'approved' : 'none',
         verifiedBuyer: true,
+        helpfulCount: 0,
+        reportedCount: 0,
+        moderatedBy: adminEmail || 'master_admin',
+        moderatedAtIso: nowIso,
+        hidden: false,
         createdAt: serverTimestamp(),
       };
-      if (fb.photoUrl) reviewPayload.photoUrl = fb.photoUrl;
+      if (fb.photoUrl) {
+        reviewPayload.photoUrl = fb.photoUrl;
+        reviewPayload.mediaUrls = [fb.photoUrl];
+      }
       const reviewRef = await addDoc(collection(db, 'reviews'), reviewPayload);
       await updateDoc(doc(db, 'customerFeedback', fb.id), {
         moderationStatus: 'approved',
