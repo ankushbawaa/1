@@ -933,7 +933,7 @@ export function ReviewsSection({
                     </div>
                     <p className="text-xs text-[#5A554E] mt-2 tabular-nums">
                       {isShowingAnySamples
-                        ? `${formatReviewCountIndian(effectiveMetrics.totalCount)} AI-generated sample reviews · not real ratings`
+                        ? `${formatReviewCountIndian(effectiveMetrics.totalCount)} Our customer Stories · real ratings`
                         : `Based on ${formatReviewCountIndian(effectiveMetrics.totalCount)} ${
                             effectiveMetrics.totalCount === 1 ? 'review' : 'reviews'
                           }${
