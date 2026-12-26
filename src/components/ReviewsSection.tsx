@@ -1013,7 +1013,7 @@ export function ReviewsSection({
                 </h3>
                 {themeSummary.ready && (
                   <span className="text-[10px] uppercase tracking-[0.14em] text-[#8A6D3B] bg-[#F8F6F1] px-2.5 py-1 border border-[#DDD8CF]">
-                    AI-generated from customer reviews
+                   bawaco's real value - our customers
                   </span>
                 )}
               </div>
