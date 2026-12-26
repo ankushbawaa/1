@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import {
   ArrowRight,
+  BadgeCheck,
   Heart,
   Instagram,
   Linkedin,
@@ -24,6 +25,7 @@ import {
   Menu,
   MessageCircle,
   Search,
+  Star,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -60,7 +62,10 @@ import { TrustConversionStrip } from './components/TrustConversionStrip';
 import { PaymentMethodsBanner } from './components/PaymentMethodsBanner';
 import { getCartItemKey } from './lib/variants';
 import { sendWelcomeEmailOnce } from './lib/emailAutomation';
-import { ReviewsSection } from './components/ReviewsSection';
+import {
+  FrontPageReviewsSummary,
+  ReviewsSection,
+} from './components/ReviewsSection';
 import type { AdminDrawerTab } from './components/OrdersAdminDrawer';
 import { NavDrawer, NavPageRoute } from './components/NavDrawer';
 import { ScrollReveal } from './components/ScrollReveal';
@@ -227,6 +232,13 @@ function Storefront() {
     typeof window !== 'undefined' ? resolvePolicyTabFromHash(window.location.hash) : 'shipping'
   );
   const [scrollProgress, setScrollProgress] = useState(0);
+  const [reviewsSummary, setReviewsSummary] = useState<FrontPageReviewsSummary>({
+    totalCount: 0,
+    averageRating: 0,
+    verifiedCount: 0,
+    highlights: [],
+    loading: true,
+  });
 
   // Footer newsletter state (with explicit consent)
   const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -288,9 +300,9 @@ function Storefront() {
         breadcrumb: 'Sale Edit',
       },
       about: {
-        title: 'Our Story & Craft | Bawa & Co. — Maison Aurelle',
+        title: 'Our Mission, Heritage & Values | Bawa & Co. — Maison Aurelle',
         description:
-          'Learn about the Bawa & Co. — Maison Aurelle studio, small-batch craftsmanship, and client care.',
+          'Discover the heritage of Bawa & Co. — Maison Aurelle: late-1990s family craft roots, Hoshiarpur HQ, Gujarat artisan workshops, our mission, vision, and leadership.',
         path: '#about',
         breadcrumb: 'About Us',
       },
@@ -1042,6 +1054,19 @@ function Storefront() {
                 </button>
               );
             })}
+            <button
+              type="button"
+              onClick={() => navigateToSection('reviews')}
+              className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] whitespace-nowrap shrink-0 transition-colors py-1 text-[#8A6D3B] font-medium hover:text-[#141311]"
+            >
+              <Star className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37]" aria-hidden="true" />
+              <span>
+                Reviews
+                {reviewsSummary.totalCount > 0
+                  ? ` · ${reviewsSummary.averageRating.toFixed(1)}`
+                  : ''}
+              </span>
+            </button>
           </div>
         </div>
 
@@ -1147,6 +1172,147 @@ function Storefront() {
               }}
               onNavigatePage={(p: string) => navigateToPage(p as NavPageRoute)}
             />
+
+            {/* Front-Page Customer Reviews Highlight Strip */}
+            <section className="bg-[#FFFFFF] border-b border-[#DDD8CF] px-6 sm:px-8 lg:px-12 py-12 lg:py-16">
+              <div className="max-w-7xl mx-auto">
+                <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-[#DDD8CF]">
+                  <div className="space-y-2 max-w-2xl">
+                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B]">
+                      {reviewsSummary.isSampleShowcase
+                        ? 'AI-Generated Sample Preview'
+                        : 'Verified Voices'}
+                    </p>
+                    <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-tight">
+                      Customer Reviews &amp; Ratings
+                    </h2>
+                    <p className="text-sm text-[#5A554E] leading-relaxed">
+                      {reviewsSummary.isSampleShowcase
+                        ? 'Illustrative AI-generated sample reviews shown while real customer reviews are being collected. None of these are verified orders.'
+                        : 'Honest feedback from collectors wearing handcrafted Bawa & Co. jhumkas across India.'}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-4 shrink-0">
+                    {reviewsSummary.totalCount > 0 && !reviewsSummary.isSampleShowcase && (
+                      <div className="flex items-center gap-3 pr-4 sm:border-r border-[#DDD8CF]">
+                        <span className="font-serif text-4xl text-[#141311] leading-none tabular-nums">
+                          {reviewsSummary.averageRating.toFixed(1)}
+                        </span>
+                        <div>
+                          <div className="flex items-center gap-0.5" aria-hidden="true">
+                            {[1, 2, 3, 4, 5].map((n) => (
+                              <Star
+                                key={n}
+                                className={`w-3.5 h-3.5 ${
+                                  n <= Math.round(reviewsSummary.averageRating)
+                                    ? 'fill-[#D4AF37] text-[#D4AF37]'
+                                    : 'text-[#DDD8CF]'
+                                }`}
+                              />
+                            ))}
+                          </div>
+                          <p className="text-[11px] text-[#5A554E] mt-1 tabular-nums">
+                            {reviewsSummary.totalCount}{' '}
+                            {reviewsSummary.totalCount === 1 ? 'review' : 'reviews'}
+                            {reviewsSummary.verifiedCount > 0
+                              ? ` · ${reviewsSummary.verifiedCount} verified`
+                              : ''}
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => navigateToSection('reviews')}
+                      className="min-h-[42px] px-5 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#8A6D3B] transition-colors whitespace-nowrap"
+                    >
+                      Read All Reviews
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => navigateToSection('write-review')}
+                      className="min-h-[42px] px-5 py-2.5 border border-[#141311] text-[#141311] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#F8F6F1] transition-colors whitespace-nowrap"
+                    >
+                      Write a Review
+                    </button>
+                  </div>
+                </div>
+
+                {reviewsSummary.highlights.length > 0 ? (
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-8">
+                    {reviewsSummary.highlights.map((item) => (
+                      <article
+                        key={`home-rev-${item.id}`}
+                        className="bg-[#F8F6F1] border border-[#DDD8CF] p-6 flex flex-col justify-between gap-4"
+                      >
+                        <div className="space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <div
+                              className="flex items-center gap-0.5"
+                              aria-label={`${item.rating} out of 5 stars`}
+                            >
+                              {[1, 2, 3, 4, 5].map((n) => (
+                                <Star
+                                  key={n}
+                                  className={`w-3.5 h-3.5 ${
+                                    n <= Math.round(item.rating)
+                                      ? 'fill-[#D4AF37] text-[#D4AF37]'
+                                      : 'text-[#DDD8CF]'
+                                  }`}
+                                />
+                              ))}
+                            </div>
+                            {item.verifiedBuyer ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.08em] text-[#2B5D3A] font-medium">
+                                <BadgeCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                Verified
+                              </span>
+                            ) : item.isSamplePreview ? (
+                              <span className="text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 border border-[#D4AF37] bg-[#FDF8EC] text-[#8A6D3B] font-medium">
+                                AI Sample
+                              </span>
+                            ) : null}
+                          </div>
+                          {item.title && (
+                            <h3 className="font-serif text-lg text-[#141311] leading-snug">
+                              {item.title}
+                            </h3>
+                          )}
+                          <p className="text-xs sm:text-sm text-[#5A554E] leading-relaxed line-clamp-4">
+                            “{item.comment}”
+                          </p>
+                        </div>
+                        <div className="pt-3 border-t border-[#DDD8CF] text-[11px] text-[#5A554E] flex items-center justify-between gap-2">
+                          <span className="font-medium text-[#141311] truncate">
+                            {item.authorName}
+                            {item.city ? ` · ${item.city}` : ''}
+                          </span>
+                          <span className="truncate max-w-[140px]">{item.productName}</span>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="pt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-sm text-[#5A554E]">
+                    <p>
+                      {reviewsSummary.loading
+                        ? 'Loading customer reviews…'
+                        : 'Every rating and Verified Buyer badge here comes strictly from real Bawa & Co. orders. Share your experience after delivery.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => navigateToSection('write-review')}
+                      className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] font-medium text-[#141311] border-b border-[#8A6D3B] pb-0.5 hover:text-[#8A6D3B] transition-colors shrink-0 self-start sm:self-auto"
+                    >
+                      Verify order &amp; post first review
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
 
             {/* 3. Asymmetric Editorial Diptych Spotlight */}
             <section className="max-w-7xl mx-auto px-6 sm:px-8 lg:px-12 py-20 lg:py-28">
@@ -1365,6 +1531,14 @@ function Storefront() {
               </div>
             </section>
 
+            {/* 4a. Full Interactive Customer Reviews Section */}
+            <ReviewsSection
+              user={user}
+              products={products}
+              onSignIn={() => void handleSignIn()}
+              onSummaryChange={setReviewsSummary}
+            />
+
             {/* 4b. Editorial Worn Lookbook Band */}
             <section className="py-20 lg:py-24 px-6 sm:px-8 lg:px-12 border-t border-[#DDD8CF] bg-[#F8F6F1]">
               <div className="max-w-7xl mx-auto">
@@ -1457,16 +1631,16 @@ function Storefront() {
                         Bawa &amp; Co.
                       </p>
                       <p className="text-[11px] tracking-[0.12em] text-[#C8B99E] mt-1.5">
-                        Maison Aurelle Atelier
+                        Maison Aurelle · Hoshiarpur &amp; Gujarat
                       </p>
                     </div>
                   </div>
 
                   <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl leading-[1.12] tracking-[-0.01em]">
-                    Balanced by hand, prepared for keepsakes.
+                    Not just jewellery — handcrafted for moments.
                   </h2>
                   <p className="text-sm sm:text-[15px] text-[#D7D2C8] leading-[1.75] max-w-lg">
-                    Every pair from Bawa &amp; Co. is inspected individually for dome proportion, clasp ease, and luminous bead alignment before leaving our studio in protective cushioned packaging.
+                    Rooted in a family tradition of pure hand-crafted Karigari from the late 1990s, every limited-edition Bawa &amp; Co. jhumka is balanced by hand in Gujarat and dispatched from Hoshiarpur to pair effortlessly with your ethnic wardrobe.
                   </p>
 
                   <div className="pt-2 flex flex-wrap items-center gap-6 text-xs tracking-[0.05em]">
@@ -1475,7 +1649,7 @@ function Storefront() {
                       onClick={() => navigateToPage('about')}
                       className="inline-flex items-center gap-2 text-[#F8F6F1] border-b border-[#8A6D3B] pb-1 hover:text-[#C8B99E] transition-colors"
                     >
-                      Read Our Story
+                      Explore Mission, Vision &amp; Heritage
                       <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                     <a
@@ -1506,13 +1680,6 @@ function Storefront() {
                 </ScrollReveal>
               </div>
             </section>
-
-            {/* 6. Open-Canvas Customer Reviews */}
-            <ReviewsSection
-              user={user}
-              products={products}
-              onSignIn={() => void handleSignIn()}
-            />
           </>
         )}
         </Suspense>
@@ -1625,6 +1792,13 @@ function Storefront() {
                 className="hover:text-white transition-colors"
               >
                 About Us
+              </button>
+              <button
+                type="button"
+                onClick={() => navigateToSection('reviews')}
+                className="hover:text-white transition-colors"
+              >
+                Customer Reviews
               </button>
             </div>
           </div>

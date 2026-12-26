@@ -728,20 +728,36 @@ export async function fetchReviewPage(params: {
     }
     return direct;
   } catch {
-    const fallbackConstraints: QueryConstraint[] = [];
-    if (params.productId && params.productId !== 'all') {
-      fallbackConstraints.push(where('productId', '==', params.productId));
-    } else {
-      fallbackConstraints.push(orderBy('createdAt', 'desc'));
+    let allRows: ReviewRecord[] = [];
+    try {
+      const fallbackConstraints: QueryConstraint[] = [];
+      if (params.productId && params.productId !== 'all') {
+        fallbackConstraints.push(where('productId', '==', params.productId));
+      } else {
+        fallbackConstraints.push(orderBy('createdAt', 'desc'));
+      }
+      fallbackConstraints.push(limit(500));
+      const snap = await getDocs(query(col, ...fallbackConstraints));
+      allRows = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ReviewRecord, 'id'>),
+        }))
+        .filter((r) => (params.includeHidden ? true : isPubliclyVisibleReview(r)));
+    } catch {
+      const safeConstraints: QueryConstraint[] = [];
+      if (params.productId && params.productId !== 'all') {
+        safeConstraints.push(where('productId', '==', params.productId));
+      }
+      safeConstraints.push(limit(500));
+      const snap = await getDocs(query(col, ...safeConstraints));
+      allRows = snap.docs
+        .map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<ReviewRecord, 'id'>),
+        }))
+        .filter((r) => (params.includeHidden ? true : isPubliclyVisibleReview(r)));
     }
-    fallbackConstraints.push(limit(500));
-    const snap = await getDocs(query(col, ...fallbackConstraints));
-    const allRows = snap.docs
-      .map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<ReviewRecord, 'id'>),
-      }))
-      .filter((r) => (params.includeHidden ? true : isPubliclyVisibleReview(r)));
 
     const filtered = sortAndFilterReviewsInMemory(allRows, {
       productId: params.productId,
@@ -1699,6 +1715,219 @@ export function getDevSampleReviews(
       helpfulCount: e.helpfulCount,
       reportedCount: 0,
       verifiedBuyer: false, // Sample preview content never receives Verified Buyer status
+      hidden: false,
+      createdAt: null,
+      isSamplePreview: true,
+      previewDateIso: e.previewDateIso,
+    };
+  });
+}
+
+/**
+ * Curated library of 12 AI-generated illustrative sample reviews shown to visitors
+ * ONLY when no real approved reviews exist yet in Firestore (or when previewing samples).
+ * Always strictly separated from live database metrics, never persisted to Firestore,
+ * never marked Verified Buyer, and always labeled as AI-generated sample content.
+ */
+export function getPublicSampleShowcaseReviews(products: Product[]): ReviewRecord[] {
+  if (products.length === 0) return [];
+  const pickProduct = (idx: number) => products[idx % products.length] || products[0];
+
+  const entries: Array<{
+    id: string;
+    productIdx: number;
+    authorName: string;
+    city: string;
+    rating: number;
+    title: string;
+    comment: string;
+    reviewLanguage: ReviewLanguage;
+    helpfulCount: number;
+    previewDateIso: string;
+    includeProductPhoto?: boolean;
+  }> = [
+    {
+      id: 'ai_sample_01',
+      productIdx: 0,
+      authorName: 'Ananya Verma',
+      city: 'Delhi',
+      rating: 5,
+      title: 'Pictures se bhi zyada beautiful!',
+      comment:
+        'Honestly earrings kaafi pretty hain, pictures se bhi zyada beautiful. Pehan ke look bilkul royal aaya wedding sangeet mein, aur kaan mein bilkul bhari nahi lage.',
+      reviewLanguage: 'hinglish',
+      helpfulCount: 14,
+      previewDateIso: '2026-12-18T10:30:00.000Z',
+      includeProductPhoto: true,
+    },
+    {
+      id: 'ai_sample_02',
+      productIdx: 1,
+      authorName: 'Meera Nair',
+      city: 'Mumbai',
+      rating: 5,
+      title: 'Classy packaging & heirloom finish',
+      comment:
+        'Quality is really good. Packaging bhi bahut classy thi — velvet pouch and rigid box felt thoughtful right out of the parcel.',
+      reviewLanguage: 'hinglish',
+      helpfulCount: 11,
+      previewDateIso: '2026-12-14T14:15:00.000Z',
+      includeProductPhoto: true,
+    },
+    {
+      id: 'ai_sample_03',
+      productIdx: 2,
+      authorName: 'Shruti Deshmukh',
+      city: 'Pune',
+      rating: 5,
+      title: 'So elegant with silk sarees',
+      comment:
+        'Worth buying! The jhumkas look so elegant with a Kanjeevaram saree. Received my order on time and everything was packed with care.',
+      reviewLanguage: 'conversational_english',
+      helpfulCount: 9,
+      previewDateIso: '2026-12-11T11:20:00.000Z',
+    },
+    {
+      id: 'ai_sample_04',
+      productIdx: 0,
+      authorName: 'Rhea Kapoor',
+      city: 'Chandigarh',
+      rating: 5,
+      title: 'Clean finishing & smooth pearl drops',
+      comment:
+        'Mujhe personally iska finishing bahut pasand aaya. Colour and polish dono kaafi achhe hain, and tiny pearl drops sit neatly without catching on dupattas.',
+      reviewLanguage: 'hinglish',
+      helpfulCount: 8,
+      previewDateIso: '2026-12-07T09:00:00.000Z',
+    },
+    {
+      id: 'ai_sample_05',
+      productIdx: 3,
+      authorName: 'Kavya Sharma',
+      city: 'Jaipur',
+      rating: 5,
+      title: 'Balanced weight for long celebrations',
+      comment:
+        'I am particular about earring weight because heavy domes hurt within an hour. These balance comfortably along the lobe, the stone tone feels soft and heritage-inspired rather than overly flashy, and the suede pouch makes travel storage effortless.',
+      reviewLanguage: 'detailed_english',
+      helpfulCount: 12,
+      previewDateIso: '2026-12-02T16:45:00.000Z',
+    },
+    {
+      id: 'ai_sample_06',
+      productIdx: 4,
+      authorName: 'Nandini Gill',
+      city: 'Ludhiana',
+      rating: 4,
+      title: 'Beautiful pair, slightly larger than expected',
+      comment:
+        'Craftsmanship and antique tone are lovely. The dome is slightly broader than I pictured from the close-up, which actually works brilliantly for festive suits and lehengas.',
+      reviewLanguage: 'indian_english',
+      helpfulCount: 6,
+      previewDateIso: '2026-11-26T12:10:00.000Z',
+    },
+    {
+      id: 'ai_sample_07',
+      productIdx: 1,
+      authorName: 'Ishita Banerjee',
+      city: 'Kolkata',
+      rating: 5,
+      title: 'Got so many compliments!',
+      comment:
+        'Wore these for a family function and got so many compliments. Subtle metallic sheen photographs beautifully in warm evening light.',
+      reviewLanguage: 'conversational_english',
+      helpfulCount: 10,
+      previewDateIso: '2026-11-20T18:05:00.000Z',
+    },
+    {
+      id: 'ai_sample_08',
+      productIdx: 5,
+      authorName: 'Simran Kaur',
+      city: 'Amritsar',
+      rating: 5,
+      title: 'Itne affordable price mein such pretty design',
+      comment:
+        'Itne affordable price mein such beautiful designs, loved it! Suits aur salwar dono ke saath ekdum classy lagenge.',
+      reviewLanguage: 'hinglish',
+      helpfulCount: 7,
+      previewDateIso: '2026-11-15T10:00:00.000Z',
+    },
+    {
+      id: 'ai_sample_09',
+      productIdx: 2,
+      authorName: 'Priya Menon',
+      city: 'Bengaluru',
+      rating: 4,
+      title: 'Neatly packed & reliable delivery',
+      comment:
+        'Arrived well cushioned with zero bent posts. The finish looks refined and matches pastel kurtas cleanly.',
+      reviewLanguage: 'indian_english',
+      helpfulCount: 4,
+      previewDateIso: '2026-11-08T15:30:00.000Z',
+    },
+    {
+      id: 'ai_sample_10',
+      productIdx: 3,
+      authorName: 'Tanvi Joshi',
+      city: 'Ahmedabad',
+      rating: 5,
+      title: 'Loved it!',
+      comment: 'Ekdum sundar finishing — ordered another pair for my sister’s wedding.',
+      reviewLanguage: 'short_informal',
+      helpfulCount: 5,
+      previewDateIso: '2026-11-02T09:40:00.000Z',
+    },
+    {
+      id: 'ai_sample_11',
+      productIdx: 4,
+      authorName: 'Aarohi Kulkarni',
+      city: 'Surat',
+      rating: 5,
+      title: 'Thoughtful gifting presentation',
+      comment:
+        'Purchased as a birthday gift and the unboxing presentation genuinely felt bespoke. Secure clasp tension and clean detailing along the bell rim.',
+      reviewLanguage: 'indian_english',
+      helpfulCount: 6,
+      previewDateIso: '2026-10-25T13:25:00.000Z',
+    },
+    {
+      id: 'ai_sample_12',
+      productIdx: 0,
+      authorName: 'Niharika Rao',
+      city: 'Hyderabad',
+      rating: 5,
+      title: 'Timeless ethnic silhouette',
+      comment:
+        'Feels traditional yet easy to style with modern ethnic silhouettes. Careful workmanship and comfortable backs for a full evening.',
+      reviewLanguage: 'indian_english',
+      helpfulCount: 8,
+      previewDateIso: '2026-10-18T17:15:00.000Z',
+    },
+  ];
+
+  return entries.map((e) => {
+    const prod = pickProduct(e.productIdx);
+    const samplePhoto =
+      e.includeProductPhoto && prod.image ? [prod.image] : undefined;
+    return {
+      id: e.id,
+      customerId: 'ai_sample_showcase',
+      authorUid: 'ai_sample_showcase',
+      authorName: e.authorName,
+      city: e.city,
+      productId: prod.id,
+      productName: prod.name,
+      rating: e.rating,
+      title: e.title,
+      comment: e.comment,
+      reviewLanguage: e.reviewLanguage,
+      photoUrl: samplePhoto?.[0],
+      mediaUrls: samplePhoto,
+      mediaModerationStatus: samplePhoto ? 'approved' : 'none',
+      moderationStatus: 'approved',
+      helpfulCount: e.helpfulCount,
+      reportedCount: 0,
+      verifiedBuyer: false,
       hidden: false,
       createdAt: null,
       isSamplePreview: true,

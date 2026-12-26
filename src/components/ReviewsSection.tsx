@@ -45,6 +45,7 @@ import {
   formatReviewDisplayDate,
   getDevSampleReviews,
   getHelpfulVotedIds,
+  getPublicSampleShowcaseReviews,
   getReportedReviewIds,
   getReviewMediaUrls,
   incrementReviewHelpfulVote,
@@ -69,12 +70,21 @@ import {
   ReviewModerationStatus,
   ReviewRecord,
 } from '../types';
-import { ScrollReveal } from './ScrollReveal';
+
+export interface FrontPageReviewsSummary {
+  totalCount: number;
+  averageRating: number;
+  verifiedCount: number;
+  highlights: ReviewRecord[];
+  loading: boolean;
+  isSampleShowcase?: boolean;
+}
 
 interface ReviewsSectionProps {
   user: User | null;
   products: Product[];
   onSignIn: () => void;
+  onSummaryChange?: (summary: FrontPageReviewsSummary) => void;
 }
 
 const PAGE_SIZE = 8;
@@ -95,7 +105,12 @@ interface VerifiedOrderMatch {
   customerName: string;
 }
 
-export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps) {
+export function ReviewsSection({
+  user,
+  products,
+  onSignIn,
+  onSummaryChange,
+}: ReviewsSectionProps) {
   const isAdmin =
     Boolean(user) &&
     user?.email === ADMIN_EMAIL &&
@@ -251,28 +266,92 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
   };
 
   // Strict Dev-Only Sample Preview Mode (empty & unreachable in production builds)
-  const samplePreviewList = useMemo(() => {
+  const devSampleList = useMemo(() => {
     if (!import.meta.env?.DEV || !devSampleMode) return [];
     return getDevSampleReviews(products);
   }, [devSampleMode, products]);
 
+  // Public AI-Generated Sample Showcase (shown ONLY when no real approved reviews exist in Firestore yet)
+  const publicSampleList = useMemo(() => {
+    return getPublicSampleShowcaseReviews(products);
+  }, [products]);
+
   const isShowingDevPreview = Boolean(import.meta.env?.DEV && devSampleMode);
+  const hasRealApprovedReviews = useMemo(() => {
+    if (serverMetrics.totalCount > 0) return true;
+    return reviews.some((r) => isPubliclyVisibleReview(r));
+  }, [serverMetrics.totalCount, reviews]);
+
+  const isShowingPublicSamples =
+    !isShowingDevPreview && !loading && !hasRealApprovedReviews && publicSampleList.length > 0;
+  const isShowingAnySamples = isShowingDevPreview || isShowingPublicSamples;
 
   const activeSourceReviews = useMemo(() => {
     if (isShowingDevPreview) {
       return filterProduct === 'all'
-        ? samplePreviewList
-        : samplePreviewList.filter((r) => r.productId === filterProduct);
+        ? devSampleList
+        : devSampleList.filter((r) => r.productId === filterProduct);
+    }
+    if (isShowingPublicSamples) {
+      return filterProduct === 'all'
+        ? publicSampleList
+        : publicSampleList.filter((r) => r.productId === filterProduct);
     }
     return isAdmin ? reviews : reviews.filter((r) => isPubliclyVisibleReview(r));
-  }, [isShowingDevPreview, samplePreviewList, filterProduct, isAdmin, reviews]);
+  }, [
+    isShowingDevPreview,
+    isShowingPublicSamples,
+    devSampleList,
+    publicSampleList,
+    filterProduct,
+    isAdmin,
+    reviews,
+  ]);
 
   const effectiveMetrics: ReviewMetrics = useMemo(() => {
-    if (isShowingDevPreview) {
+    if (isShowingAnySamples) {
       return computeMetricsFromLoadedReviews(activeSourceReviews);
     }
     return serverMetrics;
-  }, [isShowingDevPreview, activeSourceReviews, serverMetrics]);
+  }, [isShowingAnySamples, activeSourceReviews, serverMetrics]);
+
+  // Share live overview (clearly flags when illustrative AI samples are shown so real nav rating stays honest)
+  useEffect(() => {
+    if (!onSummaryChange || filterProduct !== 'all' || isShowingDevPreview) return;
+    if (isShowingPublicSamples) {
+      onSummaryChange({
+        totalCount: 0,
+        averageRating: 0,
+        verifiedCount: 0,
+        highlights: publicSampleList.slice(0, 3),
+        loading: false,
+        isSampleShowcase: true,
+      });
+      return;
+    }
+    const publicHighlights = reviews
+      .filter((r) => isPubliclyVisibleReview(r))
+      .slice(0, 3);
+    onSummaryChange({
+      totalCount: serverMetrics.totalCount,
+      averageRating: serverMetrics.averageRating,
+      verifiedCount: serverMetrics.verifiedCount,
+      highlights: publicHighlights,
+      loading,
+      isSampleShowcase: false,
+    });
+  }, [
+    onSummaryChange,
+    filterProduct,
+    isShowingDevPreview,
+    isShowingPublicSamples,
+    publicSampleList,
+    reviews,
+    serverMetrics.totalCount,
+    serverMetrics.averageRating,
+    serverMetrics.verifiedCount,
+    loading,
+  ]);
 
   const themeSummary = useMemo(() => {
     return analyzeReviewThemes(activeSourceReviews);
@@ -797,25 +876,29 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
           )}
         </div>
 
-        {/* Strict Development-Only Sample Mode Notice */}
-        {isShowingDevPreview && (
+        {/* Sample Preview / AI-Generated Showcase Disclosure Notice */}
+        {(isShowingDevPreview || isShowingPublicSamples) && (
           <div
             role="status"
             className="mb-8 p-4 bg-[#FDF8EC] border border-[#D4AF37] flex flex-wrap items-center justify-between gap-3 text-xs text-[#141311]"
           >
             <div>
               <span className="font-semibold uppercase tracking-[0.08em] text-[#8A6D3B]">
-                Development Preview Mode — Sample Content Only:
+                {isShowingDevPreview
+                  ? 'Development Preview Mode — Sample Content Only:'
+                  : 'AI-Generated Sample Reviews — Illustrative Preview:'}
               </span>{' '}
-              Displaying illustrative Indian English &amp; Hinglish examples for layout inspection. These are not real customer orders or verified purchases and are never stored in the database.
+              Displaying illustrative Indian English &amp; Hinglish sample reviews while genuine customer reviews are collected. These are not real customer orders or verified purchases and are never stored in the database.
             </div>
-            <button
-              type="button"
-              onClick={() => setDevSampleMode(false)}
-              className="underline text-[#5C1D24] font-medium cursor-pointer"
-            >
-              Return to Live Database Reviews
-            </button>
+            {isShowingDevPreview && (
+              <button
+                type="button"
+                onClick={() => setDevSampleMode(false)}
+                className="underline text-[#5C1D24] font-medium cursor-pointer"
+              >
+                Return to Live Database Reviews
+              </button>
+            )}
           </div>
         )}
 
@@ -825,7 +908,9 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
           <div className="lg:col-span-5 bg-[#FFFFFF] border border-[#DDD8CF] p-6 sm:p-8 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h3 className="font-serif text-xl text-[#141311] mb-2">Customer Ratings</h3>
+                <h3 className="font-serif text-xl text-[#141311] mb-2">
+                  {isShowingAnySamples ? 'Sample Ratings Preview' : 'Customer Ratings'}
+                </h3>
                 {effectiveMetrics.totalCount > 0 ? (
                   <>
                     <div className="flex items-baseline gap-2.5">
@@ -847,11 +932,15 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
                       ))}
                     </div>
                     <p className="text-xs text-[#5A554E] mt-2 tabular-nums">
-                      Based on {formatReviewCountIndian(effectiveMetrics.totalCount)}{' '}
-                      {effectiveMetrics.totalCount === 1 ? 'review' : 'reviews'}
-                      {effectiveMetrics.verifiedCount > 0
-                        ? ` · ${formatReviewCountIndian(effectiveMetrics.verifiedCount)} verified`
-                        : ''}
+                      {isShowingAnySamples
+                        ? `${formatReviewCountIndian(effectiveMetrics.totalCount)} AI-generated sample reviews · not real ratings`
+                        : `Based on ${formatReviewCountIndian(effectiveMetrics.totalCount)} ${
+                            effectiveMetrics.totalCount === 1 ? 'review' : 'reviews'
+                          }${
+                            effectiveMetrics.verifiedCount > 0
+                              ? ` · ${formatReviewCountIndian(effectiveMetrics.verifiedCount)} verified`
+                              : ''
+                          }`}
                     </p>
                   </>
                 ) : (
@@ -861,7 +950,8 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
                 )}
               </div>
 
-              {effectiveMetrics.totalCount > 0 &&
+              {!isShowingAnySamples &&
+                effectiveMetrics.totalCount > 0 &&
                 effectiveMetrics.averageRating >= TARGET_BENCHMARK_RATING && (
                   <div className="border border-[#D4AF37]/60 bg-[#FAF6EE] px-2.5 py-1.5 text-right shrink-0">
                     <p className="text-[10px] uppercase tracking-[0.12em] text-[#8A6D3B] font-medium">
@@ -1041,7 +1131,7 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
         {/* Main 12-Col Grid: Write Form (Left) + Paginated Reviews Feed (Right) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-14 items-start">
           {/* Left: Write a Review Form */}
-          <ScrollReveal direction="left" className="lg:col-span-5">
+          <div id="write-review" className="lg:col-span-5 scroll-mt-24">
             <form
               onSubmit={handleSubmit}
               className="bg-[#FFFFFF] border border-[#DDD8CF] p-6 sm:p-8 space-y-5"
@@ -1356,10 +1446,10 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
                       : 'Verify Order or Sign in to Review'}
               </button>
             </form>
-          </ScrollReveal>
+          </div>
 
           {/* Right: Filter Bar + Paginated Customer Reviews Feed */}
-          <ScrollReveal direction="right" delayMs={80} className="lg:col-span-7">
+          <div className="lg:col-span-7">
             <div className="space-y-6">
               {/* Toolbar: Filters & Sort */}
               <div className="bg-[#FFFFFF] border border-[#DDD8CF] p-4 space-y-3">
@@ -1552,7 +1642,7 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
                               )}
                               {review.isSamplePreview && (
                                 <span className="text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 border border-[#D4AF37] bg-[#FDF8EC] text-[#8A6D3B] font-medium">
-                                  Sample Preview · Not a Real Order
+                                  AI-Generated Sample · Not a Real Order
                                 </span>
                               )}
                               {review.hidden && isAdmin && (
@@ -1741,7 +1831,7 @@ export function ReviewsSection({ user, products, onSignIn }: ReviewsSectionProps
                 </div>
               )}
             </div>
-          </ScrollReveal>
+          </div>
         </div>
       </div>
 

@@ -1,4 +1,16 @@
-import { ArrowRight, ExternalLink, Instagram, Leaf, Linkedin, MessageCircle, Phone, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  Compass,
+  ExternalLink,
+  Instagram,
+  Leaf,
+  Linkedin,
+  MapPin,
+  MessageCircle,
+  Phone,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 import {
   BOUTIQUE_BG_SRC,
   BOUTIQUE_LOGO_SRC,
@@ -13,13 +25,42 @@ import { ResilientImage } from './ResilientImage';
 import { ScrollReveal } from './ScrollReveal';
 
 const FOUNDER_PORTRAIT_SRC = '/assets/aistudio/image_5d51495e.png';
+const MALAY_PORTRAIT_SRC = '/assets/aistudio/Malay_Rajpoot_26b1dcf8.jpg';
 const FOUNDER_LINKEDIN_URL = 'https://www.linkedin.com/in/ankush-kumar-bawa-10b1593b9/';
+const MALAY_LINKEDIN_URL = 'https://www.linkedin.com/in/malay-rajpoot-1405b323b/';
 
 interface AboutUsPageProps {
   storeSettings: StoreSettings;
   onNavigateBestSellers: () => void;
   onNavigateOrder: () => void;
 }
+
+const CORE_VALUES = [
+  {
+    index: '01',
+    title: 'Pure Hand-Crafted Skill',
+    description:
+      'True to the meaning of Bawa — rooted in a traditional late-1990s Hindu family reverence for honest handwork — our jhumkas are shaped by human Karigari rather than impersonal factory moulds.',
+  },
+  {
+    index: '02',
+    title: 'Moments Over Ornaments',
+    description:
+      'A Bawa & Co. pair is never bought as an afterthought. Each limited-edition silhouette is designed to pair harmoniously with your suits, sarees, and celebrations — celebrating expressive individuality over mass trends.',
+  },
+  {
+    index: '03',
+    title: 'Exclusivity With Honest Value',
+    description:
+      'We deliberately avoid bulk factory runs so every release remains rare and considered, while keeping heritage craftsmanship honestly priced for young collectors, college stylists, and lifelong patrons alike.',
+  },
+  {
+    index: '04',
+    title: 'Relationships Beyond Checkout',
+    description:
+      'From styling advice before a family function to 30-day care check-ins and birthday appreciation notes, we stand beside every collector long after an order arrives.',
+  },
+];
 
 export function AboutUsPage({
   storeSettings,
@@ -41,17 +82,22 @@ export function AboutUsPage({
                   className="w-full h-full object-cover scale-[1.06]"
                 />
               </div>
-              <p className="text-[11px] uppercase tracking-[0.22em] text-[#C8B99E]">
-                The House of Bawa &amp; Co.
-              </p>
+              <div>
+                <p className="text-[11px] uppercase tracking-[0.22em] text-[#C8B99E]">
+                  About Bawa &amp; Co. — Maison Aurelle
+                </p>
+                <p className="text-[11px] text-[#A89E8E] mt-1 tabular-nums">
+                  Hoshiarpur, Punjab 146001 · Operations in Gujarat · Pan-India
+                </p>
+              </div>
             </div>
 
             <h1 className="font-serif text-4xl sm:text-5xl lg:text-[54px] leading-[1.08]">
-              Quiet craftsmanship, shaped to endure beyond the season.
+              Not just jewellery. Moments crafted by hand.
             </h1>
 
             <p className="text-sm sm:text-[15px] text-[#D7D2C8] leading-relaxed max-w-xl">
-              Maison Aurelle by Bawa &amp; Co. is dedicated to the heritage silhouette of the Indian jhumka. Each pair is produced in restrained small batches — balancing architectural goldsmithing with featherlight wearability for weddings, family gatherings, and considered gifting.
+              Born from a traditional Hindu family heritage rooted in the late 1990s, the name <span className="text-[#F8F6F1]">Bawa</span> stands for pure, clean, honest handcraft. At Maison Aurelle, we craft limited-edition handmade Indian jhumkas designed to belong with your ethnic wardrobe — honouring human artistry and enduring tradition ahead of mass-produced sameness.
             </p>
 
             <div className="pt-2 flex flex-wrap gap-3.5">
@@ -86,7 +132,7 @@ export function AboutUsPage({
         </div>
       </section>
 
-      {/* Salon Photo + Craft Standards */}
+      {/* Origin, Heritage & Outfit-First Philosophy */}
       <section className="max-w-7xl mx-auto px-6 lg:px-10 py-20 lg:py-28 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
         <ScrollReveal direction="left" className="lg:col-span-6">
           <div className="aspect-[4/3] overflow-hidden bg-[#EFEDE7]">
@@ -97,108 +143,302 @@ export function AboutUsPage({
               className="w-full h-full object-cover"
             />
           </div>
-          <p className="text-[11px] uppercase tracking-[0.16em] text-[#767067] mt-3">
-            Maison Aurelle — Private Salon
+          <p className="text-[11px] uppercase tracking-[0.16em] text-[#767067] mt-3 tabular-nums">
+            Maison Aurelle — Hoshiarpur Boutique &amp; Private Salon (146001)
           </p>
         </ScrollReveal>
 
         <ScrollReveal direction="right" delayMs={80} className="lg:col-span-6 space-y-6">
           <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B]">
-            Our Philosophy
+            Heritage &amp; Philosophy
           </p>
           <h2 className="font-serif text-3xl sm:text-4xl lg:text-[42px] text-[#141311] leading-[1.12]">
-            Designed like heirlooms, worn without effort.
+            Designed for the dress you love, and the woman who owns the room.
           </h2>
           <p className="text-sm sm:text-[15px] text-[#5A554E] leading-relaxed">
-            Whether uncut polki kundan, hand-painted Jaipur rose meenakari, antique temple brass, or vintage oxidized silver, we inspect every dome balance, clasp tension, and pearl drop by hand before a pair leaves our table.
+            A Bawa &amp; Co. jhumka is never meant to resemble something picked off a crowded street stall. We design limited-edition silhouettes for expressive, confident women who celebrate Indian ethnic wear — pairing delicately balanced domes, uncut polki, rose meenakari, and pearl drops directly to the drape of your suit, saree, or lehenga.
           </p>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-7 pt-6 border-t border-[#DDD8CF]">
             <div>
-              <h3 className="font-serif text-lg text-[#141311]">Small-Batch Finishing</h3>
+              <h3 className="font-serif text-lg text-[#141311]">Limited-Edition Karigari</h3>
               <p className="text-xs text-[#5A554E] mt-1.5 leading-relaxed">
-                Hand-wired pearls and fired enamel work without mass-produced shortcuts.
+                Small-batch handwork that preserves the ethnic soul of the jhumka and keeps each design rare.
               </p>
             </div>
             <div>
-              <h3 className="font-serif text-lg text-[#141311]">Keepsake Packaging</h3>
+              <h3 className="font-serif text-lg text-[#141311]">Wardrobe Pairing</h3>
               <p className="text-xs text-[#5A554E] mt-1.5 leading-relaxed">
-                Protective suede pouches included; optional ribbon gift boxes (+₹100).
+                Curated proportions and finishes meant to anchor specific outfits and cherished family milestones.
               </p>
             </div>
             <div>
               <h3 className="font-serif text-lg text-[#141311]">Verified Checkout</h3>
               <p className="text-xs text-[#5A554E] mt-1.5 leading-relaxed">
-                Server-verified Razorpay Checkout or Cash on Delivery across India.
+                Direct website ordering at bawaco.in with server-verified Razorpay Checkout or Cash on Delivery.
               </p>
             </div>
             <div>
-              <h3 className="font-serif text-lg text-[#141311]">Insured Dispatch</h3>
+              <h3 className="font-serif text-lg text-[#141311]">Insured Pan-India Dispatch</h3>
               <p className="text-xs text-[#5A554E] mt-1.5 leading-relaxed">
-                Complimentary shipping at ₹1,000 and above; flat ₹100 under ₹1,000.
+                Reliable BlueDart delivery &amp; AWB tracking — complimentary from ₹1,000, flat ₹100 under ₹1,000.
               </p>
             </div>
           </div>
         </ScrollReveal>
       </section>
 
-      {/* Founder Profile — Ankush Kumar Bawa */}
+      {/* Mission, Vision & Core Values */}
       <section className="bg-[#FFFFFF] border-y border-[#DDD8CF] px-6 lg:px-10 py-20 lg:py-28">
-        <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
-          <ScrollReveal direction="left" className="lg:col-span-5">
-            <div className="max-w-sm mx-auto lg:max-w-none">
-              <div className="aspect-[4/5] overflow-hidden bg-[#FFFFFF] border border-[#DDD8CF]">
-                <ResilientImage
-                  src={FOUNDER_PORTRAIT_SRC}
-                  alt="Ankush Kumar Bawa, Founder of Bawa & Co."
-                  fallbackLabel="Ankush Kumar Bawa"
-                  className="w-full h-full object-cover object-top"
-                />
-              </div>
-              <div className="flex items-center justify-between pt-3 border-b border-[#DDD8CF] pb-3 text-[11px] tracking-[0.12em] uppercase text-[#5A554E]">
-                <span>Ankush Kumar Bawa</span>
-                <span className="text-[#8A6D3B]">Founder</span>
-              </div>
-            </div>
+        <div className="max-w-7xl mx-auto">
+          <ScrollReveal direction="up" className="max-w-3xl mb-14 lg:mb-16">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B] mb-2.5">
+              Purpose &amp; Direction
+            </p>
+            <h2 className="font-serif text-3xl sm:text-4xl lg:text-[42px] text-[#141311] leading-[1.12]">
+              Mission, Vision, and the Values That Guide Every Pair
+            </h2>
           </ScrollReveal>
 
-          <ScrollReveal direction="right" delayMs={80} className="lg:col-span-7 space-y-6">
-            <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B]">
-              Meet the Founder
+          {/* Mission & Vision Two-Column Editorial Split */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16 pb-14 border-b border-[#DDD8CF]">
+            <ScrollReveal direction="left" className="border-t border-[#141311] pt-7 space-y-4">
+              <div className="flex items-center gap-2.5 text-[#8A6D3B]">
+                <Compass className="w-4 h-4" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-[0.18em]">Our Mission</span>
+              </div>
+              <h3 className="font-serif text-2xl sm:text-3xl text-[#141311] leading-snug">
+                Preserve authentic handcraft and turn ethnic attire into lasting memories.
+              </h3>
+              <p className="text-sm sm:text-[15px] text-[#5A554E] leading-[1.8]">
+                To manufacture and distribute limited-edition, hand-finished Indian jhumkas direct to patrons across India — combining heritage Karigari, accessible value, thoughtful outfit pairing, and lifelong post-purchase care that keeps tradition alive in a rushed digital age.
+              </p>
+            </ScrollReveal>
+
+            <ScrollReveal
+              direction="right"
+              delayMs={80}
+              className="border-t border-[#8A6D3B] pt-7 space-y-4"
+            >
+              <div className="flex items-center gap-2.5 text-[#8A6D3B]">
+                <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-[0.18em]">Our Vision</span>
+              </div>
+              <h3 className="font-serif text-2xl sm:text-3xl text-[#141311] leading-snug">
+                From Hoshiarpur to a pan-India house of heritage craft.
+              </h3>
+              <p className="text-sm sm:text-[15px] text-[#5A554E] leading-[1.8] tabular-nums">
+                Starting with direct-to-consumer excellence at bawaco.in and our flagship showroom in Hoshiarpur, Bawa &amp; Co. serves as the foundational house for the upcoming <span className="text-[#141311] font-medium">Bawa and Group of Companies</span> — progressing toward formal incorporation on 24 December 2027 and expanding into curated Pan-India B2B retail partnerships alongside future craft-led subsidiaries.
+              </p>
+            </ScrollReveal>
+          </div>
+
+          {/* Four Core Values Grid */}
+          <div className="pt-14">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B] mb-8">
+              Four Pillars of Our House
             </p>
-            <div>
-              <h2 className="font-serif text-3xl sm:text-4xl lg:text-[44px] text-[#141311] leading-[1.1]">
-                Ankush Kumar Bawa
-              </h2>
-              <p className="text-xs sm:text-sm tracking-[0.06em] uppercase text-[#5A554E] mt-2">
-                MBA, IIM Jammu · Finance Enthusiast &amp; Fashion Curator
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-8 lg:gap-10">
+              {CORE_VALUES.map((val, idx) => (
+                <ScrollReveal
+                  key={val.index}
+                  direction="up"
+                  delayMs={idx * 60}
+                  className="border-t border-[#DDD8CF] pt-5 space-y-2.5"
+                >
+                  <p className="text-[11px] tracking-[0.18em] uppercase text-[#8A6D3B] tabular-nums">
+                    {val.index}
+                  </p>
+                  <h4 className="font-serif text-xl text-[#141311] leading-snug">
+                    {val.title}
+                  </h4>
+                  <p className="text-xs sm:text-[13px] text-[#5A554E] leading-[1.75]">
+                    {val.description}
+                  </p>
+                </ScrollReveal>
+              ))}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Geographic Roots & Operations */}
+      <section className="max-w-7xl mx-auto px-6 lg:px-10 py-16 lg:py-24">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+          <ScrollReveal direction="left" className="lg:col-span-5 space-y-4">
+            <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B]">
+              Presence &amp; Operations
+            </p>
+            <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-[1.15]">
+              Rooted in Punjab, crafted with Gujarat artisans, delivered nationwide.
+            </h2>
+            <p className="text-sm text-[#5A554E] leading-[1.8]">
+              Bawa &amp; Co. operates as a privately held, family-stewarded manufacturer and distributor — unifying traditional regional craftsmanship with structured Pan-India logistics.
+            </p>
+          </ScrollReveal>
+
+          <ScrollReveal
+            direction="right"
+            delayMs={80}
+            className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-3 gap-6"
+          >
+            <div className="bg-[#FFFFFF] border border-[#DDD8CF] p-6 space-y-2.5">
+              <div className="flex items-center gap-2 text-[#8A6D3B]">
+                <MapPin className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-[0.16em]">Headquarters</span>
+              </div>
+              <h3 className="font-serif text-xl text-[#141311]">Hoshiarpur, Punjab</h3>
+              <p className="text-xs text-[#5A554E] leading-relaxed tabular-nums">
+                Registered base in Hoshiarpur (PIN 146001), where our flagship showroom and family-led store management anchor client fittings and dispatch.
               </p>
             </div>
 
-            <div className="space-y-4 text-sm sm:text-[15px] text-[#5A554E] leading-[1.8] max-w-2xl">
-              <p>
-                Trained in management at IIM Jammu and driven by a deep enthusiasm for finance, Ankush founded Bawa &amp; Co. at the intersection of analytical clarity and a lifelong curiosity for Indian fashion and lifestyle.
-              </p>
-              <p>
-                Where fast-moving accessories often sacrifice comfort, honesty in pricing, and human craft, his focus is disciplined and enduring: partner closely with skilled artisans, eliminate unnecessary markups and waste, and present every pair of handcrafted jhumkas with the poise of a true heritage house.
+            <div className="bg-[#FFFFFF] border border-[#DDD8CF] p-6 space-y-2.5">
+              <div className="flex items-center gap-2 text-[#8A6D3B]">
+                <Sparkles className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-[0.16em]">Craft Operations</span>
+              </div>
+              <h3 className="font-serif text-xl text-[#141311]">Gujarat Studio</h3>
+              <p className="text-xs text-[#5A554E] leading-relaxed">
+                Functional artisan workshops and finishing operations in Gujarat upholding traditional hand-setting, kundan work, and detailed metal artistry.
               </p>
             </div>
 
-            <blockquote className="border-l border-[#8A6D3B] pl-5 py-1 font-serif italic text-xl sm:text-2xl text-[#141311] leading-snug max-w-xl">
-              “Good design and sound fundamentals belong together — thoughtful craft, fair livelihoods, and pieces you reach for years from now.”
-            </blockquote>
+            <div className="bg-[#FFFFFF] border border-[#DDD8CF] p-6 space-y-2.5">
+              <div className="flex items-center gap-2 text-[#8A6D3B]">
+                <ArrowRight className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="text-[11px] uppercase tracking-[0.16em]">Distribution</span>
+              </div>
+              <h3 className="font-serif text-xl text-[#141311]">Pan-India &amp; B2B</h3>
+              <p className="text-xs text-[#5A554E] leading-relaxed">
+                Direct-to-consumer Pan-India delivery via BlueDart across major cities and towns today, expanding into curated online B2B retail partnerships.
+              </p>
+            </div>
+          </ScrollReveal>
+        </div>
+      </section>
 
-            <div className="pt-2 flex flex-wrap items-center gap-6">
-              <a
-                href={FOUNDER_LINKEDIN_URL}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors whitespace-nowrap"
-              >
-                <Linkedin className="w-3.5 h-3.5" aria-hidden="true" />
-                Connect with Ankush on LinkedIn
-                <ExternalLink className="w-3 h-3 opacity-80" aria-hidden="true" />
-              </a>
+      {/* Leadership & Stewardship */}
+      <section className="bg-[#FFFFFF] border-y border-[#DDD8CF] px-6 lg:px-10 py-20 lg:py-28">
+        <div className="max-w-7xl mx-auto space-y-16">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-16 items-center">
+            <ScrollReveal direction="left" className="lg:col-span-5">
+              <div className="max-w-sm mx-auto lg:max-w-none">
+                <div className="aspect-[4/5] overflow-hidden bg-[#FFFFFF] border border-[#DDD8CF]">
+                  <ResilientImage
+                    src={FOUNDER_PORTRAIT_SRC}
+                    alt="Ankush Kumar Bawa, Founder of Bawa & Co."
+                    fallbackLabel="Ankush Kumar Bawa"
+                    className="w-full h-full object-cover object-top"
+                  />
+                </div>
+                <div className="flex items-center justify-between pt-3 border-b border-[#DDD8CF] pb-3 text-[11px] tracking-[0.12em] uppercase text-[#5A554E]">
+                  <span>Ankush Kumar Bawa</span>
+                  <span className="text-[#8A6D3B]">Founder · Strategy &amp; Finance</span>
+                </div>
+              </div>
+            </ScrollReveal>
+
+            <ScrollReveal direction="right" delayMs={80} className="lg:col-span-7 space-y-6">
+              <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B]">
+                Leadership &amp; Stewardship
+              </p>
+              <div>
+                <h2 className="font-serif text-3xl sm:text-4xl lg:text-[44px] text-[#141311] leading-[1.1]">
+                  Ankush Kumar Bawa
+                </h2>
+                <p className="text-xs sm:text-sm tracking-[0.06em] uppercase text-[#5A554E] mt-2">
+                  MBA, IIM Jammu · BBA (Finance), PU Chandigarh · CFA Level I Cleared · Operations &amp; Distribution
+                </p>
+              </div>
+
+              <div className="space-y-4 text-sm sm:text-[15px] text-[#5A554E] leading-[1.8] max-w-2xl">
+                <p>
+                  Holding an MBA from IIM Jammu, a BBA in Finance from Panjab University (PU Chandigarh), and having cleared CFA Level I, Ankush guides Bawa &amp; Co. across business operations, financial discipline, sourcing, and distribution — pairing institutional rigor with a lifelong reverence for Indian heritage craft.
+                </p>
+                <p>
+                  Alongside dedicated family stewardship managing store operations in Hoshiarpur, his focus remains clear: keep artisan work genuine, price heirloom designs honestly for discerning women across India, and grow sustainably from direct D2C craft into the broader Bawa and Group of Companies vision.
+                </p>
+              </div>
+
+              <blockquote className="border-l border-[#8A6D3B] pl-5 py-1 font-serif italic text-xl sm:text-2xl text-[#141311] leading-snug max-w-xl">
+                “Good design and sound fundamentals belong together — thoughtful craft, fair livelihoods, and pieces you reach for years from now.”
+              </blockquote>
+
+              <div className="pt-2 flex flex-wrap items-center gap-6">
+                <a
+                  href={FOUNDER_LINKEDIN_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors whitespace-nowrap"
+                >
+                  <Linkedin className="w-3.5 h-3.5" aria-hidden="true" />
+                  Connect with Ankush on LinkedIn
+                  <ExternalLink className="w-3 h-3 opacity-80" aria-hidden="true" />
+                </a>
+              </div>
+            </ScrollReveal>
+          </div>
+
+          {/* Core Leadership Partner & Family Stewardship Strip */}
+          <ScrollReveal
+            direction="up"
+            className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-12 border-t border-[#DDD8CF]"
+          >
+            <div className="bg-[#F8F6F1] border border-[#DDD8CF] p-7 space-y-4">
+              <div className="flex items-center gap-4 border-b border-[#DDD8CF] pb-4">
+                <div className="w-20 h-20 sm:w-24 sm:h-24 shrink-0 overflow-hidden bg-[#FFFFFF] border border-[#DDD8CF]">
+                  <ResilientImage
+                    src={MALAY_PORTRAIT_SRC}
+                    alt="Malay Rajpoot, Technology and Digital Architecture at Bawa & Co."
+                    fallbackLabel="Malay Rajpoot"
+                    className="w-full h-full object-cover object-top"
+                  />
+                </div>
+                <div className="flex-1 min-w-0 flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="font-serif text-2xl text-[#141311]">Malay Rajpoot</h3>
+                    <p className="text-[11px] uppercase tracking-[0.14em] text-[#8A6D3B] mt-1">
+                      Technology, Digital Architecture &amp; Growth
+                    </p>
+                  </div>
+                  <span className="text-[11px] uppercase tracking-[0.12em] text-[#5A554E] text-right shrink-0">
+                    B.Tech · MBA
+                  </span>
+                </div>
+              </div>
+              <p className="text-xs sm:text-sm text-[#5A554E] leading-[1.75]">
+                An engineering graduate from VIT Vellore (B.Tech) and MBA alumnus of IIM Jammu, Malay architects the digital backbone, security standards, and Pan-India online reach of bawaco.in — ensuring traditional craftsmanship reaches collectors reliably across every screen and pincode.
+              </p>
+              <div className="pt-1">
+                <a
+                  href={MALAY_LINKEDIN_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 px-4 py-2 bg-[#141311] text-[#F8F6F1] text-[11px] tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors whitespace-nowrap"
+                >
+                  <Linkedin className="w-3.5 h-3.5" aria-hidden="true" />
+                  Connect with Malay on LinkedIn
+                  <ExternalLink className="w-3 h-3 opacity-80" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+
+            <div className="bg-[#F8F6F1] border border-[#DDD8CF] p-7 space-y-3">
+              <div className="flex items-center justify-between gap-4 border-b border-[#DDD8CF] pb-3">
+                <div>
+                  <h3 className="font-serif text-2xl text-[#141311]">Family Atelier Stewardship</h3>
+                  <p className="text-[11px] uppercase tracking-[0.14em] text-[#8A6D3B] mt-1">
+                    Hoshiarpur Flagship &amp; Client Hospitality
+                  </p>
+                </div>
+                <span className="text-[11px] uppercase tracking-[0.12em] text-[#5A554E] text-right tabular-nums">
+                  Est. Roots 1990s
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm text-[#5A554E] leading-[1.75]">
+                Anchored by hands-on family leadership in Hoshiarpur alongside our core executive duo, store care and patron relationships stay deeply personal — from bespoke bridal consultations and careful inspection to 30-day follow-ups and celebratory birthday touches.
+              </p>
             </div>
           </ScrollReveal>
         </div>
@@ -283,7 +523,7 @@ export function AboutUsPage({
                   <span className="block font-medium text-[#141311] mb-0.5">
                     Conscious Care Guidance
                   </span>
-                  Simple storage rituals included with every order to preserve sheen without harsh chemical cleaners.
+                  Simple storage rituals and ongoing after-sales support included with every order.
                 </p>
               </div>
             </div>
@@ -313,7 +553,7 @@ export function AboutUsPage({
               Private Inquiries
             </p>
             <h2 className="font-serif text-3xl text-[#141311]">
-              Bridal appointments, gifting, or order assistance.
+              Outfit styling, bridal appointments, or order assistance.
             </h2>
           </div>
 
@@ -321,7 +561,7 @@ export function AboutUsPage({
             <a
               href={buildWhatsAppUrl(
                 storeSettings.contactPhone,
-                'Hello Bawa & Co., I would like assistance choosing a pair of jhumkas.'
+                'Hello Bawa & Co., I would like assistance choosing a pair of jhumkas for my outfit.'
               )}
               target="_blank"
               rel="noopener noreferrer"
@@ -357,8 +597,8 @@ export function AboutUsPage({
             </a>
           </div>
         </div>
-        <p className="max-w-7xl mx-auto mt-6 pt-5 border-t border-[#DDD8CF]/70 text-xs text-[#5A554E]">
-          Studio Dispatch: Monday to Saturday, 10:00 AM – 7:00 PM IST · Orders leave in velvet keepsake packaging within 1–2 business days.
+        <p className="max-w-7xl mx-auto mt-6 pt-5 border-t border-[#DDD8CF]/70 text-xs text-[#5A554E] tabular-nums">
+          Hoshiarpur HQ (146001) · Studio Dispatch: Monday to Saturday, 10:00 AM – 7:00 PM IST · Insured BlueDart Pan-India Shipping within 1–2 business days.
         </p>
       </section>
     </div>
