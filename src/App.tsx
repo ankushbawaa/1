@@ -60,6 +60,7 @@ import { TrackOrderPage } from './components/TrackOrderPage';
 import { AboutUsPage } from './components/AboutUsPage';
 import { PoliciesPage } from './components/PoliciesPage';
 import { FeedbackPage } from './components/FeedbackPage';
+import { UnsubscribePage } from './components/UnsubscribePage';
 import { sendWelcomeEmailOnce } from './lib/emailAutomation';
 import { ReviewsSection } from './components/ReviewsSection';
 import { AdminDrawerTab, OrdersAdminDrawer } from './components/OrdersAdminDrawer';
@@ -88,6 +89,7 @@ function resolvePageFromHash(hash: string): NavPageRoute {
   const clean = hash.replace(/^#/, '').toLowerCase();
   if (clean.startsWith('policies')) return 'policies';
   if (clean.startsWith('feedback')) return 'feedback';
+  if (clean.startsWith('unsubscribe')) return 'unsubscribe';
   if (clean.startsWith('product/')) return 'home';
   switch (clean) {
     case 'bestsellers':
@@ -791,6 +793,8 @@ function Storefront() {
           />
         ) : activePage === 'feedback' ? (
           <FeedbackPage onBack={() => navigateToPage('home')} />
+        ) : activePage === 'unsubscribe' ? (
+          <UnsubscribePage onBackToShop={() => navigateToPage('home')} />
         ) : (
           <>
             {/* 1. Asymmetric High-Jewellery Editorial Hero */}

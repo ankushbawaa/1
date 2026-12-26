@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
-import express, { Request, Response } from 'express';
+import express, { type Request, type Response } from 'express';
 import nodemailer from 'nodemailer';
 import {
   renderCustomerEmail,
@@ -11,6 +11,70 @@ import {
   type EmailTemplateVars,
   type ServerEmailEventKey,
 } from './serverEmailTemplates.ts';
+import {
+  generateLoyaltyCouponCode,
+  getIstDateParts,
+  getLoyaltyProviderReadiness,
+  hmacSha256Hex,
+  constantTimeEqualHex,
+  constantTimeEqualString,
+  isBirthdayTodayIst,
+  isEligibleForRetention,
+  markEmailUnsubscribed,
+  normalizeEmail,
+  recordWhatsAppStatusUpdate,
+  sendLoyaltyEmailMessage,
+  sendWhatsAppTemplateMessage,
+  validateAndCalculateCoupon,
+  verifyAdminOrCronAuth,
+  verifyUnsubscribeToken,
+  type CouponCartItem,
+  type LoyaltyCampaignSendOutcome,
+  type LoyaltyCampaignType,
+  type LoyaltyCouponPayload,
+  type LoyaltyCustomerInput,
+  type LoyaltyEnv,
+} from './functions/api/loyalty/_loyaltyShared.ts';
+
+function getLoyaltyEnvFromProcess(): LoyaltyEnv {
+  return {
+    WHATSAPP_TOKEN: process.env.WHATSAPP_TOKEN,
+    WHATSAPP_PHONE_NUMBER_ID: process.env.WHATSAPP_PHONE_NUMBER_ID,
+    WHATSAPP_TEMPLATE_LANG: process.env.WHATSAPP_TEMPLATE_LANG,
+    WHATSAPP_VERIFY_TOKEN: process.env.WHATSAPP_VERIFY_TOKEN,
+    WHATSAPP_APP_SECRET: process.env.WHATSAPP_APP_SECRET,
+    WHATSAPP_RETENTION_TEMPLATE: process.env.WHATSAPP_RETENTION_TEMPLATE,
+    WHATSAPP_BIRTHDAY_TEMPLATE: process.env.WHATSAPP_BIRTHDAY_TEMPLATE,
+    RESEND_API_KEY: process.env.RESEND_API_KEY,
+    EMAIL_FROM: process.env.EMAIL_FROM,
+    EMAIL_SENDER_NAME: process.env.EMAIL_SENDER_NAME,
+    EMAIL_REPLY_TO: process.env.EMAIL_REPLY_TO,
+    SMTP_HOST: process.env.SMTP_HOST,
+    SMTP_USER: process.env.SMTP_USER,
+    SMTP_PASS: process.env.SMTP_PASS,
+    PUBLIC_APP_URL: process.env.PUBLIC_APP_URL || process.env.APP_URL,
+    LOYALTY_CRON_SECRET: process.env.LOYALTY_CRON_SECRET,
+    LOYALTY_UNSUBSCRIBE_SECRET: process.env.LOYALTY_UNSUBSCRIBE_SECRET,
+    RAZORPAY_WEBHOOK_SECRET: process.env.RAZORPAY_WEBHOOK_SECRET,
+  };
+}
+
+function buildWebRequestFromExpress(req: Request, bodyOverride?: unknown): globalThis.Request {
+  const host = String(req.headers.host || `localhost:${PORT}`);
+  const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0].trim();
+  const fullUrl = `${proto}://${host}${req.originalUrl}`;
+  const headers = new Headers();
+  for (const [k, v] of Object.entries(req.headers)) {
+    if (typeof v === 'string') headers.set(k, v);
+    else if (Array.isArray(v)) headers.set(k, v.join(', '));
+  }
+  const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+  return new Request(fullUrl, {
+    method: req.method,
+    headers,
+    body: hasBody ? JSON.stringify(bodyOverride ?? req.body ?? {}) : undefined,
+  });
+}
 
 dotenv.config();
 
@@ -166,6 +230,95 @@ app.post(
   }
 );
 
+
+// Meta WhatsApp Business Cloud API webhook (GET challenge + raw-body HMAC POST)
+app.get('/api/loyalty/whatsapp-webhook', (req: Request, res: Response) => {
+  const mode = String(req.query['hub.mode'] || '');
+  const token = String(req.query['hub.verify_token'] || '');
+  const challenge = String(req.query['hub.challenge'] || '');
+  const expected = String(process.env.WHATSAPP_VERIFY_TOKEN || '').trim();
+  if (!expected) {
+    res.status(503).send('WHATSAPP_VERIFY_TOKEN not configured.');
+    return;
+  }
+  if (mode === 'subscribe' && constantTimeEqualString(token, expected)) {
+    res.status(200).type('text/plain').send(challenge);
+    return;
+  }
+  res.status(403).send('Forbidden');
+});
+
+app.post(
+  '/api/loyalty/whatsapp-webhook',
+  express.raw({ type: 'application/json', limit: '256kb' }),
+  async (req: Request, res: Response) => {
+    const appSecret = String(process.env.WHATSAPP_APP_SECRET || '').trim();
+    if (!appSecret) {
+      res.status(503).json({ received: false, error: 'WHATSAPP_APP_SECRET not configured.' });
+      return;
+    }
+    const sigHeader = String(req.headers['x-hub-signature-256'] || '').trim();
+    if (!sigHeader.startsWith('sha256=')) {
+      res.status(400).json({ received: false, error: 'Missing X-Hub-Signature-256 header.' });
+      return;
+    }
+    const receivedHex = sigHeader.slice(7).trim();
+    const rawBuf = Buffer.isBuffer(req.body) ? req.body : Buffer.from('');
+    const rawBody = rawBuf.toString('utf8');
+    const expectedHex = await hmacSha256Hex(appSecret, rawBody);
+    if (!constantTimeEqualHex(expectedHex, receivedHex)) {
+      res.status(403).json({ received: false, error: 'Signature mismatch.' });
+      return;
+    }
+    try {
+      const payload = JSON.parse(rawBody) as {
+        entry?: Array<{
+          changes?: Array<{
+            value?: {
+              statuses?: Array<{
+                id?: string;
+                status?: string;
+                recipient_id?: string;
+                timestamp?: string;
+                errors?: Array<{ title?: string; message?: string }>;
+              }>;
+            };
+          }>;
+        }>;
+      };
+      let recorded = 0;
+      for (const entry of payload.entry || []) {
+        for (const change of entry.changes || []) {
+          for (const st of change.value?.statuses || []) {
+            const id = String(st?.id || '').trim();
+            const rawStatus = String(st?.status || '').toLowerCase();
+            if (
+              id &&
+              (rawStatus === 'sent' ||
+                rawStatus === 'delivered' ||
+                rawStatus === 'read' ||
+                rawStatus === 'failed')
+            ) {
+              recordWhatsAppStatusUpdate({
+                messageId: id,
+                status: rawStatus,
+                recipient: String(st?.recipient_id || ''),
+                timestampIso: st?.timestamp
+                  ? new Date(Number(st.timestamp) * 1000).toISOString()
+                  : new Date().toISOString(),
+                reason: st?.errors?.[0]?.title || st?.errors?.[0]?.message,
+              });
+              recorded += 1;
+            }
+          }
+        }
+      }
+      res.json({ received: true, statusesRecorded: recorded });
+    } catch {
+      res.status(400).json({ received: false, error: 'Invalid webhook JSON.' });
+    }
+  }
+);
 
 // Dedicated bounded image upload endpoint (no blobs stored inside Firestore)
 const ALLOWED_UPLOAD_TYPES = new Map<string, { ext: string; magic: number[] }>([
@@ -743,10 +896,44 @@ app.post('/api/payments/razorpay/create-order', async (req: Request, res: Respon
   const body = req.body as {
     amountInr?: unknown;
     receipt?: unknown;
+    subtotalInr?: unknown;
+    shippingFeeInr?: unknown;
+    giftPackFeeInr?: unknown;
+    coupon?: LoyaltyCouponPayload;
+    items?: CouponCartItem[];
+    customerUid?: string;
+    customerEmail?: string;
+    customerPhone?: string;
   };
 
-  const amountInr = Number(body?.amountInr);
+  let amountInr = Number(body?.amountInr);
   const receipt = typeof body?.receipt === 'string' ? body.receipt.trim() : '';
+
+  // Optional authoritative server-side discount verification when coupon + items are passed
+  if (body?.coupon && body.coupon.code && Array.isArray(body?.items) && body.items.length > 0) {
+    const safeItems = body.items.slice(0, 20).map((it) => ({
+      productId: String(it?.productId || ''),
+      productName: String(it?.productName || '').slice(0, 100),
+      unitPrice: Number(it?.unitPrice || 0),
+      quantity: Math.max(1, Math.min(20, Math.floor(Number(it?.quantity || 1)))),
+    }));
+    const itemSubtotal = safeItems.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0);
+    const check = validateAndCalculateCoupon({
+      coupon: body.coupon,
+      items: safeItems,
+      subtotal: itemSubtotal,
+      customerUid: String(body.customerUid || ''),
+      customerEmail: String(body.customerEmail || ''),
+      customerPhone: String(body.customerPhone || ''),
+    });
+    if (!check.valid) {
+      res.status(400).json({ error: check.reason });
+      return;
+    }
+    const shipFee = Math.max(0, Number(body.shippingFeeInr) || 0);
+    const giftFee = Math.max(0, Number(body.giftPackFeeInr) || 0);
+    amountInr = Math.max(1, Math.round(itemSubtotal - check.discountAmount + shipFee + giftFee));
+  }
 
   if (!Number.isFinite(amountInr) || amountInr < 1 || amountInr > 505000) {
     res.status(400).json({ error: 'Invalid order amount.' });
@@ -1910,6 +2097,381 @@ app.post('/api/email/send', async (req: Request, res: Response) => {
     event: eventKey,
     recipient: to,
     subject: rendered.subject,
+  });
+});
+
+// ============================================================================
+// Customer Loyalty, 30-Day Retention & Birthday Rewards API Routes
+// (Mirrors Cloudflare Pages Functions under /functions/api/loyalty/*)
+// ============================================================================
+
+app.get('/api/loyalty/status', (_req: Request, res: Response) => {
+  res.json(getLoyaltyProviderReadiness(getLoyaltyEnvFromProcess()));
+});
+
+app.post('/api/loyalty/validate-coupon', (req: Request, res: Response) => {
+  const body = (req.body || {}) as {
+    coupon?: LoyaltyCouponPayload;
+    items?: CouponCartItem[];
+    subtotal?: number;
+    customerUid?: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    alreadyAppliedCode?: string;
+    allowStacking?: boolean;
+  };
+  if (!body.coupon || typeof body.coupon !== 'object' || !body.coupon.code) {
+    res.status(400).json({ valid: false, reason: 'Coupon payload is required.' });
+    return;
+  }
+  const safeItems = Array.isArray(body.items)
+    ? body.items.slice(0, 20).map((it) => ({
+        productId: String(it?.productId || ''),
+        productName: String(it?.productName || '').slice(0, 100),
+        unitPrice: Number(it?.unitPrice || 0),
+        quantity: Math.max(1, Math.min(20, Math.floor(Number(it?.quantity || 1)))),
+      }))
+    : [];
+  const computedSubtotal = safeItems.reduce((sum, it) => sum + it.unitPrice * it.quantity, 0);
+  const safeSubtotal =
+    Number.isFinite(Number(body.subtotal)) && Number(body.subtotal) > 0
+      ? Math.min(Number(body.subtotal), computedSubtotal > 0 ? computedSubtotal : Number(body.subtotal))
+      : computedSubtotal;
+
+  const result = validateAndCalculateCoupon({
+    coupon: body.coupon,
+    items: safeItems,
+    subtotal: safeSubtotal,
+    customerUid: String(body.customerUid || ''),
+    customerEmail: String(body.customerEmail || ''),
+    customerPhone: String(body.customerPhone || ''),
+    alreadyAppliedCode: String(body.alreadyAppliedCode || ''),
+    allowStacking: Boolean(body.allowStacking),
+  });
+  res.status(result.valid ? 200 : 400).json(result);
+});
+
+app.post('/api/loyalty/send-campaign', async (req: Request, res: Response) => {
+  const env = getLoyaltyEnvFromProcess();
+  const auth = await verifyAdminOrCronAuth(buildWebRequestFromExpress(req), env);
+  if (!auth.authorized) {
+    res.status(401).json({ error: 'Unauthorized: admin sign-in or cron secret required.' });
+    return;
+  }
+  const d = (req.body || {}) as {
+    campaignType?: LoyaltyCampaignType;
+    campaignKey?: string;
+    customerName?: string;
+    customerEmail?: string;
+    customerPhone?: string;
+    couponCode?: string;
+    discountPercent?: number;
+    expiryDateLabel?: string;
+    singleProductOnly?: boolean;
+    whatsappMarketingConsent?: boolean;
+    emailMarketingConsent?: boolean;
+    marketingOptOut?: boolean;
+    channels?: Array<'whatsapp' | 'email'>;
+    whatsappTemplateName?: string;
+    siteUrl?: string;
+  };
+  const campaignType: LoyaltyCampaignType =
+    d.campaignType === 'birthday_20' || d.campaignType === 'retention_30d' || d.campaignType === 'manual'
+      ? d.campaignType
+      : 'manual';
+  const couponCode = String(d.couponCode || '').trim().toUpperCase();
+  if (!couponCode || !/^[A-Z0-9-]{3,24}$/.test(couponCode)) {
+    res.status(400).json({ error: 'Valid coupon code is required.' });
+    return;
+  }
+  const campaignKey = String(d.campaignKey || `${campaignType}_${couponCode}`).trim().slice(0, 140);
+  const customerName = String(d.customerName || 'Valued Patron').trim().slice(0, 80);
+  const discountPercent = Math.min(80, Math.max(1, Number(d.discountPercent || (campaignType === 'birthday_20' ? 20 : 10))));
+  const expiryDateLabel = String(d.expiryDateLabel || 'Soon').trim().slice(0, 40);
+  const channels = Array.isArray(d.channels) && d.channels.length > 0 ? d.channels : ['whatsapp', 'email'];
+
+  const outcomes: LoyaltyCampaignSendOutcome[] = [];
+  if (channels.includes('whatsapp')) {
+    const templateName = String(
+      d.whatsappTemplateName ||
+        (campaignType === 'birthday_20'
+          ? env.WHATSAPP_BIRTHDAY_TEMPLATE || 'bawa_birthday_20'
+          : env.WHATSAPP_RETENTION_TEMPLATE || 'bawa_retention_10')
+    ).trim();
+    outcomes.push(
+      await sendWhatsAppTemplateMessage({
+        env,
+        toPhone: String(d.customerPhone || ''),
+        templateName,
+        customerName,
+        couponCode,
+        discountPercent,
+        expiryDateLabel,
+        campaignKey,
+        consentGiven: Boolean(d.whatsappMarketingConsent),
+        marketingOptOut: Boolean(d.marketingOptOut),
+      })
+    );
+  }
+  if (channels.includes('email')) {
+    outcomes.push(
+      await sendLoyaltyEmailMessage({
+        env,
+        toEmail: String(d.customerEmail || ''),
+        campaignType,
+        customerName,
+        couponCode,
+        discountPercent,
+        expiryDateLabel,
+        singleProductOnly: Boolean(d.singleProductOnly ?? campaignType === 'birthday_20'),
+        siteUrl: d.siteUrl,
+        campaignKey,
+        consentGiven: Boolean(d.emailMarketingConsent),
+        marketingOptOut: Boolean(d.marketingOptOut),
+      })
+    );
+  }
+  res.json({ campaignKey, couponCode, actor: auth.actor, outcomes });
+});
+
+app.post('/api/loyalty/run-daily', async (req: Request, res: Response) => {
+  const env = getLoyaltyEnvFromProcess();
+  const auth = await verifyAdminOrCronAuth(buildWebRequestFromExpress(req), env);
+  if (!auth.authorized) {
+    res.status(401).json({ error: 'Unauthorized: admin sign-in or cron secret required.' });
+    return;
+  }
+  const body = (req.body || {}) as {
+    customers?: LoyaltyCustomerInput[];
+    existingCampaignKeys?: string[];
+    settings?: {
+      retentionEnabled?: boolean;
+      retentionDays?: number;
+      retentionDiscountPercent?: number;
+      retentionExpiryDays?: number;
+      retentionWhatsAppTemplate?: string;
+      birthdayEnabled?: boolean;
+      birthdayDiscountPercent?: number;
+      birthdayExpiryDays?: number;
+      birthdaySingleProductOnly?: boolean;
+      birthdayWhatsAppTemplate?: string;
+      websiteUrl?: string;
+    };
+    dryRun?: boolean;
+  };
+  const customers = Array.isArray(body.customers) ? body.customers.slice(0, 500) : [];
+  const existingKeys = new Set(Array.isArray(body.existingCampaignKeys) ? body.existingCampaignKeys : []);
+  const s = body.settings || {};
+
+  const retentionEnabled = s.retentionEnabled !== false;
+  const retentionDays = Math.min(365, Math.max(1, Number(s.retentionDays || 30)));
+  const retentionPct = Math.min(80, Math.max(1, Number(s.retentionDiscountPercent || 10)));
+  const retentionExpiryDays = Math.min(180, Math.max(1, Number(s.retentionExpiryDays || 14)));
+  const retentionTemplate = String(s.retentionWhatsAppTemplate || env.WHATSAPP_RETENTION_TEMPLATE || 'bawa_retention_10').trim();
+
+  const birthdayEnabled = s.birthdayEnabled !== false;
+  const birthdayPct = Math.min(80, Math.max(1, Number(s.birthdayDiscountPercent || 20)));
+  const birthdayExpiryDays = Math.min(90, Math.max(1, Number(s.birthdayExpiryDays || 7)));
+  const birthdaySingleProduct = s.birthdaySingleProductOnly !== false;
+  const birthdayTemplate = String(s.birthdayWhatsAppTemplate || env.WHATSAPP_BIRTHDAY_TEMPLATE || 'bawa_birthday_20').trim();
+
+  const now = new Date();
+  const nowMs = now.getTime();
+  const todayIst = getIstDateParts(now);
+  const dryRun = Boolean(body.dryRun);
+
+  const formatExpiry = (days: number) => {
+    const exp = new Date(nowMs + days * 24 * 60 * 60 * 1000);
+    return {
+      iso: exp.toISOString(),
+      label: exp.toLocaleDateString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        timeZone: 'Asia/Kolkata',
+      }),
+    };
+  };
+
+  const results: Array<{
+    customerId: string;
+    customerName: string;
+    campaignType: 'retention_30d' | 'birthday_20';
+    campaignKey: string;
+    couponCode: string;
+    discountPercent: number;
+    singleProductOnly: boolean;
+    expiresAtIso: string;
+    outcomes: LoyaltyCampaignSendOutcome[];
+  }> = [];
+  let skippedDuplicates = 0;
+  let skippedOptOuts = 0;
+
+  for (const cust of customers) {
+    const customerId = String(cust?.customerId || '').trim().slice(0, 128);
+    const fullName = String(cust?.fullName || 'Valued Patron').trim().slice(0, 80);
+    if (!customerId) continue;
+    const optedOut = Boolean(cust.marketingOptOut);
+    const hasAnyConsent = !optedOut && (Boolean(cust.whatsappMarketingConsent) || Boolean(cust.emailMarketingConsent));
+
+    if (retentionEnabled && isEligibleForRetention(cust.lastCompletedOrderIso, retentionDays, nowMs)) {
+      const orderDayKey = String(cust.lastCompletedOrderIso || '').slice(0, 10) || 'unknown';
+      const campaignKey = `retention_30d_${customerId}_${orderDayKey}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 140);
+      if (existingKeys.has(campaignKey)) {
+        skippedDuplicates += 1;
+      } else if (!hasAnyConsent) {
+        skippedOptOuts += 1;
+      } else {
+        const exp = formatExpiry(retentionExpiryDays);
+        const couponCode = generateLoyaltyCouponCode('retention_30d', retentionPct);
+        const outcomes: LoyaltyCampaignSendOutcome[] = [];
+        if (!dryRun) {
+          outcomes.push(
+            await sendWhatsAppTemplateMessage({
+              env,
+              toPhone: cust.phone,
+              templateName: retentionTemplate,
+              customerName: fullName,
+              couponCode,
+              discountPercent: retentionPct,
+              expiryDateLabel: exp.label,
+              campaignKey,
+              consentGiven: Boolean(cust.whatsappMarketingConsent),
+              marketingOptOut: optedOut,
+            })
+          );
+          outcomes.push(
+            await sendLoyaltyEmailMessage({
+              env,
+              toEmail: cust.email,
+              campaignType: 'retention_30d',
+              customerName: fullName,
+              couponCode,
+              discountPercent: retentionPct,
+              expiryDateLabel: exp.label,
+              singleProductOnly: false,
+              siteUrl: s.websiteUrl,
+              campaignKey,
+              consentGiven: Boolean(cust.emailMarketingConsent),
+              marketingOptOut: optedOut,
+            })
+          );
+        }
+        results.push({
+          customerId,
+          customerName: fullName,
+          campaignType: 'retention_30d',
+          campaignKey,
+          couponCode,
+          discountPercent: retentionPct,
+          singleProductOnly: false,
+          expiresAtIso: exp.iso,
+          outcomes,
+        });
+      }
+    }
+
+    if (birthdayEnabled && isBirthdayTodayIst(cust.dateOfBirth, now)) {
+      const campaignKey = `birthday_20_${customerId}_${todayIst.year}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 140);
+      if (existingKeys.has(campaignKey)) {
+        skippedDuplicates += 1;
+      } else if (!hasAnyConsent) {
+        skippedOptOuts += 1;
+      } else {
+        const exp = formatExpiry(birthdayExpiryDays);
+        const couponCode = generateLoyaltyCouponCode('birthday_20', birthdayPct);
+        const outcomes: LoyaltyCampaignSendOutcome[] = [];
+        if (!dryRun) {
+          outcomes.push(
+            await sendWhatsAppTemplateMessage({
+              env,
+              toPhone: cust.phone,
+              templateName: birthdayTemplate,
+              customerName: fullName,
+              couponCode,
+              discountPercent: birthdayPct,
+              expiryDateLabel: exp.label,
+              campaignKey,
+              consentGiven: Boolean(cust.whatsappMarketingConsent),
+              marketingOptOut: optedOut,
+            })
+          );
+          outcomes.push(
+            await sendLoyaltyEmailMessage({
+              env,
+              toEmail: cust.email,
+              campaignType: 'birthday_20',
+              customerName: fullName,
+              couponCode,
+              discountPercent: birthdayPct,
+              expiryDateLabel: exp.label,
+              singleProductOnly: birthdaySingleProduct,
+              siteUrl: s.websiteUrl,
+              campaignKey,
+              consentGiven: Boolean(cust.emailMarketingConsent),
+              marketingOptOut: optedOut,
+            })
+          );
+        }
+        results.push({
+          customerId,
+          customerName: fullName,
+          campaignType: 'birthday_20',
+          campaignKey,
+          couponCode,
+          discountPercent: birthdayPct,
+          singleProductOnly: birthdaySingleProduct,
+          expiresAtIso: exp.iso,
+          outcomes,
+        });
+      }
+    }
+  }
+
+  res.json({
+    runAtIso: now.toISOString(),
+    istDate: todayIst.ymd,
+    actor: auth.actor,
+    dryRun,
+    evaluatedCustomers: customers.length,
+    processedCount: results.length,
+    skippedDuplicates,
+    skippedOptOuts,
+    results,
+  });
+});
+
+app.get('/api/loyalty/unsubscribe', async (req: Request, res: Response) => {
+  const env = getLoyaltyEnvFromProcess();
+  const email = normalizeEmail(String(req.query.email || ''));
+  const token = String(req.query.token || '').trim();
+  if (!email || !token) {
+    res.status(400).json({ valid: false, error: 'Missing unsubscribe parameters.' });
+    return;
+  }
+  const valid = await verifyUnsubscribeToken(email, token, env);
+  res.status(valid ? 200 : 403).json({ valid, email: valid ? email : '' });
+});
+
+app.post('/api/loyalty/unsubscribe', async (req: Request, res: Response) => {
+  const env = getLoyaltyEnvFromProcess();
+  const body = (req.body || {}) as { email?: string; token?: string };
+  const email = normalizeEmail(String(req.query.email || body.email || ''));
+  const token = String(req.query.token || body.token || '').trim();
+  if (!email || !token) {
+    res.status(400).json({ unsubscribed: false, error: 'Missing email or unsubscribe token.' });
+    return;
+  }
+  const valid = await verifyUnsubscribeToken(email, token, env);
+  if (!valid) {
+    res.status(403).json({ unsubscribed: false, error: 'Invalid or expired unsubscribe link.' });
+    return;
+  }
+  await markEmailUnsubscribed(email, env);
+  res.json({
+    unsubscribed: true,
+    email,
+    message: 'You have been unsubscribed from Bawa & Co. promotional emails.',
   });
 });
 

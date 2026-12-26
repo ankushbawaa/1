@@ -63,6 +63,11 @@
         "discountAmount": { "type": "number" },
         "totalAmount": { "type": "number" },
         "notes": { "type": "string", "maxLength": 400 },
+        "whatsappOptIn": { "type": "boolean" },
+        "whatsappMarketingConsent": { "type": "boolean" },
+        "emailMarketingConsent": { "type": "boolean" },
+        "customerDob": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$" },
+        "dobConsentAcknowledged": { "type": "boolean" },
         "awbNumber": { "type": "string", "maxLength": 40, "pattern": "^[a-zA-Z0-9\\-]*$" },
         "courierName": { "type": "string", "maxLength": 60 },
         "createdAt": { "type": "string", "format": "date-time" },
@@ -153,6 +158,22 @@
         "minSubtotal": { "type": "number" },
         "active": { "type": "boolean" },
         "description": { "type": "string", "maxLength": 120 },
+        "campaignType": { "type": "string", "enum": ["general", "retention_30d", "birthday_20", "manual"] },
+        "status": { "type": "string", "enum": ["active", "redeemed", "expired", "paused"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerEmail": { "type": "string", "maxLength": 120 },
+        "customerPhone": { "type": "string", "maxLength": 24 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "oneTimeUse": { "type": "boolean" },
+        "singleProductOnly": { "type": "boolean" },
+        "maxProducts": { "type": "number" },
+        "stackable": { "type": "boolean" },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "expiresAtIso": { "type": "string", "maxLength": 40 },
+        "redeemedAtIso": { "type": "string", "maxLength": 40 },
+        "redeemedOrderNumber": { "type": "string", "maxLength": 24 },
+        "redeemedByPaymentRef": { "type": "string", "maxLength": 80 },
+        "campaignRunKey": { "type": "string", "maxLength": 160 },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["code", "type", "value", "minSubtotal", "active", "description", "updatedAt"]
@@ -250,15 +271,75 @@
     },
     "RegisteredUser": {
       "title": "RegisteredUser",
-      "description": "Lightweight account sentinel ensuring the welcome email fires exactly once per account.",
+      "description": "Customer profile & communication consent sentinel (reused for welcome email, DOB, and marketing opt-in/out preferences).",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128 },
         "email": { "type": "string", "maxLength": 120 },
+        "fullName": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "dateOfBirth": { "type": "string", "maxLength": 10, "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$" },
+        "dobConsentAcknowledged": { "type": "boolean" },
         "welcomeEmailSent": { "type": "boolean" },
-        "marketingOptOut": { "type": "boolean" }
+        "marketingOptOut": { "type": "boolean" },
+        "whatsappMarketingConsent": { "type": "boolean" },
+        "emailMarketingConsent": { "type": "boolean" },
+        "consentUpdatedAtIso": { "type": "string", "maxLength": 40 },
+        "lastOrderAtIso": { "type": "string", "maxLength": 40 }
       },
       "required": ["uid", "welcomeEmailSent"]
+    },
+    "LoyaltySettings": {
+      "title": "LoyaltySettings",
+      "description": "Master Admin configuration for automated 30-day retention and birthday rewards campaigns.",
+      "type": "object",
+      "properties": {
+        "retentionEnabled": { "type": "boolean" },
+        "retentionDays": { "type": "number" },
+        "retentionDiscountPercent": { "type": "number" },
+        "retentionExpiryDays": { "type": "number" },
+        "retentionMinSubtotal": { "type": "number" },
+        "retentionWhatsAppTemplate": { "type": "string", "maxLength": 100 },
+        "birthdayEnabled": { "type": "boolean" },
+        "birthdayDiscountPercent": { "type": "number" },
+        "birthdayExpiryDays": { "type": "number" },
+        "birthdayMinSubtotal": { "type": "number" },
+        "birthdaySingleProductOnly": { "type": "boolean" },
+        "birthdayWhatsAppTemplate": { "type": "string", "maxLength": 100 },
+        "allowCouponStacking": { "type": "boolean" },
+        "websiteUrl": { "type": "string", "maxLength": 200 },
+        "updatedBy": { "type": "string", "maxLength": 120 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "retentionEnabled", "retentionDays", "retentionDiscountPercent", "retentionExpiryDays",
+        "birthdayEnabled", "birthdayDiscountPercent", "birthdayExpiryDays", "birthdaySingleProductOnly"
+      ]
+    },
+    "LoyaltyLog": {
+      "title": "LoyaltyLog",
+      "description": "Idempotent campaign dispatch & delivery status audit log for WhatsApp and Email loyalty messages.",
+      "type": "object",
+      "properties": {
+        "campaignKey": { "type": "string", "maxLength": 160 },
+        "campaignType": { "type": "string", "enum": ["retention_30d", "birthday_20", "manual"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "maxLength": 80 },
+        "channel": { "type": "string", "enum": ["whatsapp", "email"] },
+        "recipient": { "type": "string", "maxLength": 120 },
+        "couponCode": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["queued", "accepted", "sent", "delivered", "read", "failed", "skipped", "not_configured"] },
+        "provider": { "type": "string", "enum": ["meta_whatsapp", "resend", "smtp", "none"] },
+        "providerMessageId": { "type": "string", "maxLength": 160 },
+        "attempts": { "type": "number" },
+        "errorReason": { "type": "string", "maxLength": 300 },
+        "createdAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "campaignKey", "campaignType", "customerId", "customerName",
+        "channel", "recipient", "status", "provider", "attempts", "createdAtIso", "updatedAtIso"
+      ]
     }
   },
   "firestore": {
@@ -268,13 +349,15 @@
     "/orders/{orderId}": { "schema": { "$ref": "#/entities/Order" }, "description": "Private order records (buyer or admin only)." },
     "/publicTracking/{orderNumber}": { "schema": { "$ref": "#/entities/PublicTracking" }, "description": "PII-free public order status mirror." },
     "/awbIndex/{awbNumber}": { "schema": { "$ref": "#/entities/AwbIndex" }, "description": "PII-free AWB -> Order ID lookup." },
-    "/coupons/{code}": { "schema": { "$ref": "#/entities/Coupon" }, "description": "Exact-code promo lookup, admin managed." },
+    "/coupons/{code}": { "schema": { "$ref": "#/entities/Coupon" }, "description": "Exact-code promo and personalized loyalty coupons, admin managed with atomic customer redemption." },
     "/newsletterSubscribers/{subId}": { "schema": { "$ref": "#/entities/NewsletterSubscriber" }, "description": "Private list signups (admin read only)." },
     "/orderActivities/{actId}": { "schema": { "$ref": "#/entities/OrderActivity" }, "description": "Immutable order event history and staff accountability audit log." },
     "/staff/{staffId}": { "schema": { "$ref": "#/entities/Staff" }, "description": "Operational staff role permissions." },
     "/emailLogs/{eventId}": { "schema": { "$ref": "#/entities/EmailLog" }, "description": "Automated email communication audit logs." },
     "/emailAutomationSettings/{settingId}": { "schema": { "$ref": "#/entities/EmailAutomationSettings" }, "description": "Master Admin email settings and templates." },
     "/customerFeedback/{feedbackId}": { "schema": { "$ref": "#/entities/CustomerFeedback" }, "description": "Customer feedback submissions pending admin moderation." },
-    "/registeredUsers/{uid}": { "schema": { "$ref": "#/entities/RegisteredUser" }, "description": "Per-user welcome email sentinel & communication preferences." }
+    "/registeredUsers/{uid}": { "schema": { "$ref": "#/entities/RegisteredUser" }, "description": "Per-user profile, DOB, welcome email sentinel & communication preferences." },
+    "/loyaltySettings/{settingId}": { "schema": { "$ref": "#/entities/LoyaltySettings" }, "description": "Master Admin configuration for retention & birthday loyalty automation." },
+    "/loyaltyLogs/{logId}": { "schema": { "$ref": "#/entities/LoyaltyLog" }, "description": "Idempotent WhatsApp & Email loyalty campaign delivery audit logs." }
   }
 }

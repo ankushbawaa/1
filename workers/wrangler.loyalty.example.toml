@@ -1,0 +1,13 @@
+name = "bawa-loyalty-cron"
+main = "loyalty-cron.ts"
+compatibility_date = "2026-01-01"
+
+[triggers]
+# Runs daily at 04:00 UTC (09:30 AM IST)
+crons = ["0 4 * * *"]
+
+[vars]
+LOYALTY_TARGET_URL = "https://bawaco.in/api/loyalty/run-daily"
+
+# Add secret securely using:
+# npx wrangler secret put LOYALTY_CRON_SECRET

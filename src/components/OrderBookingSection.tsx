@@ -29,6 +29,13 @@ import { downloadInvoicePdf, printInvoicePdf } from '../lib/invoicePdf';
 import { dispatchOrderNotification } from '../lib/notifications';
 import { getPublicSiteOrigin, triggerLifecycleEmail } from '../lib/emailAutomation';
 import {
+  loadMyProfilePreferences,
+  redeemCouponAtomically,
+  saveMyProfilePreferences,
+  validateCouponOnServer,
+  type ServerCouponValidationResponse,
+} from '../lib/loyalty';
+import {
   BLUEPRINT_LIMITS,
   CartItem,
   CouponRecord,
@@ -230,11 +237,18 @@ export function OrderBookingSection({
   );
   const [giftPack, setGiftPack] = useState(false);
   const [whatsappOptIn, setWhatsappOptIn] = useState(true);
+  // Loyalty DOB & separate explicit promotional consent (unchecked by default)
+  const [customerDob, setCustomerDob] = useState('');
+  const [whatsappMarketingConsent, setWhatsappMarketingConsent] = useState(false);
+  const [emailMarketingConsent, setEmailMarketingConsent] = useState(false);
   const [notes, setNotes] = useState('');
 
   // Promo coupon state
   const [couponInput, setCouponInput] = useState('');
   const [appliedCoupon, setAppliedCoupon] = useState<CouponRecord | null>(null);
+  const [couponValidation, setCouponValidation] = useState<ServerCouponValidationResponse | null>(
+    null
+  );
   const [couponMsg, setCouponMsg] = useState('');
   const [checkingCoupon, setCheckingCoupon] = useState(false);
 
@@ -255,6 +269,29 @@ export function OrderBookingSection({
       if (!customerEmail && user.email) setCustomerEmail(user.email);
     }
   }, [user, customerName, customerEmail]);
+
+  // Pre-fill saved Date of Birth & promotional consent preferences for signed-in patrons
+  useEffect(() => {
+    if (!user?.uid) return;
+    let active = true;
+    void loadMyProfilePreferences(user.uid)
+      .then((prof) => {
+        if (!active || !prof) return;
+        if (prof.dateOfBirth) setCustomerDob((prev) => prev || prof.dateOfBirth);
+        if (prof.phone) {
+          const digits = prof.phone.replace(/\D/g, '').replace(/^91/, '').slice(-10);
+          if (digits.length === 10) setCustomerPhone((prev) => prev || digits);
+        }
+        if (!prof.marketingOptOut) {
+          setWhatsappMarketingConsent(Boolean(prof.whatsappMarketingConsent));
+          setEmailMarketingConsent(Boolean(prof.emailMarketingConsent));
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
 
   const activeItems = useMemo(() => {
     if (cartItems.length > 0) {
@@ -294,11 +331,25 @@ export function OrderBookingSection({
     if (!appliedCoupon || !appliedCoupon.active || subtotal < appliedCoupon.minSubtotal) {
       return 0;
     }
+    if (couponValidation && couponValidation.valid && couponValidation.code === appliedCoupon.code) {
+      return Math.min(subtotal, Math.max(0, Math.round(couponValidation.discountAmount)));
+    }
+    // Single-product birthday rule safeguard even during local recalculation
+    if (appliedCoupon.singleProductOnly || appliedCoupon.campaignType === 'birthday_20') {
+      const highestUnit = activeItems.reduce(
+        (max, item) => (item.unitPrice > max ? item.unitPrice : max),
+        0
+      );
+      if (highestUnit <= 0) return 0;
+      return appliedCoupon.type === 'percent'
+        ? Math.min(highestUnit, Math.round((highestUnit * appliedCoupon.value) / 100))
+        : Math.min(highestUnit, Math.round(appliedCoupon.value));
+    }
     if (appliedCoupon.type === 'percent') {
       return Math.min(subtotal, Math.round((subtotal * appliedCoupon.value) / 100));
     }
     return Math.min(subtotal, Math.round(appliedCoupon.value));
-  }, [appliedCoupon, subtotal]);
+  }, [appliedCoupon, couponValidation, subtotal, activeItems]);
 
   const shippingFee = subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
   const giftPackFee = giftPack ? GIFT_PACK_FEE : 0;
@@ -334,27 +385,42 @@ export function OrderBookingSection({
       setCouponMsg('Enter a valid promo code.');
       return;
     }
+    if (activeItems.length === 0) {
+      setCouponMsg('Please select at least one jhumka pair first.');
+      return;
+    }
     setCheckingCoupon(true);
     try {
       const snap = await getDoc(doc(db, 'coupons', code));
       if (!snap.exists()) {
         setAppliedCoupon(null);
+        setCouponValidation(null);
         setCouponMsg('Promo code not found or expired.');
         return;
       }
-      const coupon = snap.data() as CouponRecord;
-      if (!coupon.active) {
+      const coupon = { code: snap.id, ...(snap.data() as Omit<CouponRecord, 'code'>) };
+
+      // Authoritative backend validation (expiry, one-time use, customer identity binding, birthday single-product rule)
+      const check = await validateCouponOnServer({
+        coupon,
+        items: activeItems,
+        subtotal,
+        customerUid: user?.uid || 'guest',
+        customerEmail: customerEmail.trim() || user?.email || '',
+        customerPhone: customerPhone.trim(),
+        alreadyAppliedCode: appliedCoupon?.code || '',
+      });
+
+      if (!check.valid) {
         setAppliedCoupon(null);
-        setCouponMsg('This promo code is no longer active.');
+        setCouponValidation(null);
+        setCouponMsg(check.reason || 'This promo code cannot be applied.');
         return;
       }
-      if (subtotal < coupon.minSubtotal) {
-        setAppliedCoupon(null);
-        setCouponMsg(`Minimum order of ${formatINR(coupon.minSubtotal)} required.`);
-        return;
-      }
+
       setAppliedCoupon(coupon);
-      setCouponMsg(`Applied ${coupon.code}: ${coupon.description || 'Discount applied.'}`);
+      setCouponValidation(check);
+      setCouponMsg(check.reason || `Applied ${coupon.code}: ${coupon.description || 'Discount applied.'}`);
     } catch {
       setCouponMsg('Could not verify promo code right now.');
     } finally {
@@ -510,6 +576,10 @@ export function OrderBookingSection({
       totalAmount,
       notes: payload.cleanNotes,
       whatsappOptIn,
+      whatsappMarketingConsent,
+      emailMarketingConsent,
+      customerDob: /^\d{4}-\d{2}-\d{2}$/.test(customerDob) ? customerDob : '',
+      dobConsentAcknowledged: /^\d{4}-\d{2}-\d{2}$/.test(customerDob),
       invoiceNumber,
       invoiceId: '',
       cancelReason: '',
@@ -518,6 +588,38 @@ export function OrderBookingSection({
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+
+    // Atomically mark one-time loyalty coupon redeemed strictly after order/payment confirmation
+    if (discountAmount > 0 && appliedCoupon) {
+      try {
+        await redeemCouponAtomically({
+          code: appliedCoupon.code,
+          orderNumber: payload.orderNumber,
+          paymentRef: payload.paymentRef || payload.method,
+          customerUid,
+          customerEmail: payload.cleanEmail,
+          customerPhone: payload.cleanPhone,
+        });
+      } catch {
+        // Non-blocking after verified payment; admin audit log still shows order discountCode
+      }
+    }
+
+    // Persist DOB & explicit marketing consent preferences to registeredUsers profile
+    if (user?.uid) {
+      void saveMyProfilePreferences({
+        uid: user.uid,
+        email: payload.cleanEmail || user.email || '',
+        fullName: payload.cleanName,
+        phone: payload.cleanPhone,
+        dateOfBirth: /^\d{4}-\d{2}-\d{2}$/.test(customerDob) ? customerDob : undefined,
+        dobConsentAcknowledged: /^\d{4}-\d{2}-\d{2}$/.test(customerDob) ? true : undefined,
+        whatsappMarketingConsent,
+        emailMarketingConsent,
+        marketingOptOut: !whatsappMarketingConsent && !emailMarketingConsent ? undefined : false,
+        lastOrderAtIso: nowIso,
+      }).catch(() => undefined);
+    }
 
     // 2. Create immutable GST Tax Invoice / Bill of Supply record
     const invoiceId = `inv_${payload.orderNumber.toLowerCase().replace(/[^a-z0-9]/g, '')}_${seq}`;
@@ -739,6 +841,7 @@ export function OrderBookingSection({
     if (cartItems.length > 0) onClearBag();
     setGiftPack(false);
     setAppliedCoupon(null);
+    setCouponValidation(null);
     setCouponInput('');
     setCouponMsg('');
     setNotes('');
@@ -869,7 +972,45 @@ export function OrderBookingSection({
       const createRes = await fetch('/api/payments/razorpay/create-order', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ amountInr: totalAmount, receipt: orderNumber }),
+        body: JSON.stringify({
+          amountInr: totalAmount,
+          receipt: orderNumber,
+          subtotalInr: subtotal,
+          shippingFeeInr: shippingFee,
+          giftPackFeeInr: giftPackFee,
+          customerUid: user?.uid || 'guest',
+          customerEmail: cleanEmail,
+          customerPhone: cleanPhone,
+          ...(appliedCoupon && discountAmount > 0
+            ? {
+                coupon: {
+                  code: appliedCoupon.code,
+                  type: appliedCoupon.type,
+                  value: appliedCoupon.value,
+                  minSubtotal: appliedCoupon.minSubtotal,
+                  active: appliedCoupon.active,
+                  status: appliedCoupon.status,
+                  campaignType: appliedCoupon.campaignType,
+                  customerId: appliedCoupon.customerId,
+                  customerEmail: appliedCoupon.customerEmail,
+                  customerPhone: appliedCoupon.customerPhone,
+                  oneTimeUse: appliedCoupon.oneTimeUse,
+                  singleProductOnly: appliedCoupon.singleProductOnly,
+                  maxProducts: appliedCoupon.maxProducts,
+                  stackable: appliedCoupon.stackable,
+                  expiresAtIso: appliedCoupon.expiresAtIso,
+                  redeemedAtIso: appliedCoupon.redeemedAtIso,
+                  redeemedOrderNumber: appliedCoupon.redeemedOrderNumber,
+                },
+                items: activeItems.map((it) => ({
+                  productId: it.productId,
+                  productName: it.productName,
+                  unitPrice: it.unitPrice,
+                  quantity: it.quantity,
+                })),
+              }
+            : {}),
+        }),
       });
       const createData = (await createRes.json()) as {
         orderId?: string;
@@ -1289,6 +1430,27 @@ export function OrderBookingSection({
               </div>
 
               <div>
+                <label
+                  htmlFor="checkout-dob"
+                  className="block text-xs font-medium text-[#141311] mb-1.5"
+                >
+                  Date of Birth{' '}
+                  <span className="text-[#767067] font-normal">(optional — for birthday rewards)</span>
+                </label>
+                <input
+                  id="checkout-dob"
+                  type="date"
+                  max={new Date().toISOString().slice(0, 10)}
+                  value={customerDob}
+                  onChange={(e) => setCustomerDob(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-[#F8F6F1] border border-[#DDD8CF] text-sm text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+                <p className="text-[11px] text-[#5A554E] mt-1 leading-relaxed">
+                  Why we ask: To celebrate your special day with an exclusive 20% birthday gift on any one piece from our collection. Kept private and never shared.
+                </p>
+              </div>
+
+              <div>
                 <label className="block text-xs font-medium text-[#141311] mb-1.5">
                   Delivery Street Address &amp; Landmark
                 </label>
@@ -1452,17 +1614,47 @@ export function OrderBookingSection({
                 </div>
               </label>
 
-              <label className="flex items-start gap-2.5 text-xs text-[#5A554E] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={whatsappOptIn}
-                  onChange={(e) => setWhatsappOptIn(e.target.checked)}
-                  className="mt-0.5 w-4 h-4 accent-[#141311] shrink-0"
-                />
-                <span>
-                  Send me order confirmation and shipping updates on WhatsApp (+91 {customerPhone || 'mobile'}).
-                </span>
-              </label>
+              <div className="space-y-2.5 pt-1 border-t border-[#ECE7DE]">
+                <label className="flex items-start gap-2.5 text-xs text-[#5A554E] cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={whatsappOptIn}
+                    onChange={(e) => setWhatsappOptIn(e.target.checked)}
+                    className="mt-0.5 w-4 h-4 accent-[#141311] shrink-0"
+                  />
+                  <span>
+                    Send me order confirmation and shipping updates on WhatsApp (+91 {customerPhone || 'mobile'}).
+                  </span>
+                </label>
+
+                <div className="pt-2 space-y-2">
+                  <p className="text-[11px] uppercase tracking-[0.14em] text-[#8A6D3B] font-medium">
+                    Optional Loyalty &amp; Reward Preferences
+                  </p>
+                  <label className="flex items-start gap-2.5 text-xs text-[#5A554E] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={whatsappMarketingConsent}
+                      onChange={(e) => setWhatsappMarketingConsent(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#5C1D24] shrink-0"
+                    />
+                    <span>
+                      Yes, I agree to receive promotional offers, 30-day loyalty gifts, and birthday rewards on WhatsApp. You may opt out anytime.
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2.5 text-xs text-[#5A554E] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={emailMarketingConsent}
+                      onChange={(e) => setEmailMarketingConsent(e.target.checked)}
+                      className="mt-0.5 w-4 h-4 accent-[#5C1D24] shrink-0"
+                    />
+                    <span>
+                      Yes, I agree to receive promotional emails, exclusive collection previews, and birthday rewards from Bawa &amp; Co. Unsubscribe anytime in one click.
+                    </span>
+                  </label>
+                </div>
+              </div>
 
               <div>
                 <label className="block text-xs font-medium text-[#141311] mb-1.5">
@@ -1574,13 +1766,33 @@ export function OrderBookingSection({
                     </button>
                   </div>
                   {couponMsg && (
-                    <p
-                      className={`text-xs ${
-                        appliedCoupon && discountAmount > 0 ? 'text-[#2B5D3A]' : 'text-[#5A554E]'
-                      }`}
-                    >
-                      {couponMsg}
-                    </p>
+                    <div className="space-y-1">
+                      <p
+                        className={`text-xs ${
+                          appliedCoupon && discountAmount > 0 ? 'text-[#2B5D3A]' : 'text-[#8C2D2D]'
+                        }`}
+                      >
+                        {couponMsg}
+                      </p>
+                      {appliedCoupon && couponValidation?.singleProductOnly && couponValidation.appliedToItemName && (
+                        <p className="text-[11px] text-[#8A6D3B]">
+                          Birthday Reward applies to 1 piece only: {couponValidation.appliedToItemName} ({formatINR(couponValidation.appliedToItemPrice || 0)}).
+                        </p>
+                      )}
+                      {appliedCoupon && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAppliedCoupon(null);
+                            setCouponValidation(null);
+                            setCouponMsg('');
+                          }}
+                          className="text-[11px] text-[#5A554E] underline underline-offset-2 hover:text-[#141311]"
+                        >
+                          Remove code
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 

@@ -114,6 +114,10 @@ export interface OrderRecord {
   totalAmount: number;
   notes: string;
   whatsappOptIn?: boolean;
+  whatsappMarketingConsent?: boolean;
+  emailMarketingConsent?: boolean;
+  customerDob?: string;
+  dobConsentAcknowledged?: boolean;
   awbNumber?: string;
   courierName?: string;
   trackingUrl?: string;
@@ -340,6 +344,9 @@ export interface OrderLookupRecord {
   updatedAt?: Timestamp | null;
 }
 
+export type CouponCampaignType = 'general' | 'retention_30d' | 'birthday_20' | 'manual';
+export type CouponStatus = 'active' | 'redeemed' | 'expired' | 'paused';
+
 export interface CouponRecord {
   code: string;
   type: 'percent' | 'flat';
@@ -347,6 +354,22 @@ export interface CouponRecord {
   minSubtotal: number;
   active: boolean;
   description: string;
+  campaignType?: CouponCampaignType;
+  status?: CouponStatus;
+  customerId?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  customerName?: string;
+  oneTimeUse?: boolean;
+  singleProductOnly?: boolean;
+  maxProducts?: number;
+  stackable?: boolean;
+  createdAtIso?: string;
+  expiresAtIso?: string;
+  redeemedAtIso?: string;
+  redeemedOrderNumber?: string;
+  redeemedByPaymentRef?: string;
+  campaignRunKey?: string;
   updatedAt?: Timestamp | null;
 }
 
@@ -1036,4 +1059,110 @@ export interface CustomerFeedbackRecord {
   createdAtIso: string;
   createdAt?: Timestamp | null;
 }
+
+// ============================================================================
+// Customer Loyalty, 30-Day Retention & Birthday Rewards Types
+// ============================================================================
+
+export type LoyaltyChannel = 'whatsapp' | 'email';
+
+export type LoyaltyDeliveryStatus =
+  | 'queued'
+  | 'accepted'
+  | 'sent'
+  | 'delivered'
+  | 'read'
+  | 'failed'
+  | 'skipped'
+  | 'not_configured';
+
+export type LoyaltyProvider = 'meta_whatsapp' | 'resend' | 'smtp' | 'none';
+
+export interface CustomerProfileRecord {
+  uid: string;
+  email: string;
+  fullName: string;
+  phone: string;
+  dateOfBirth: string; // YYYY-MM-DD or ''
+  dobConsentAcknowledged: boolean;
+  welcomeEmailSent: boolean;
+  marketingOptOut: boolean;
+  whatsappMarketingConsent: boolean;
+  emailMarketingConsent: boolean;
+  consentUpdatedAtIso: string;
+  lastOrderAtIso: string;
+  isRegisteredAccount: boolean;
+}
+
+export interface LoyaltySettings {
+  retentionEnabled: boolean;
+  retentionDays: number;
+  retentionDiscountPercent: number;
+  retentionExpiryDays: number;
+  retentionMinSubtotal: number;
+  retentionWhatsAppTemplate: string;
+  birthdayEnabled: boolean;
+  birthdayDiscountPercent: number;
+  birthdayExpiryDays: number;
+  birthdayMinSubtotal: number;
+  birthdaySingleProductOnly: boolean;
+  birthdayWhatsAppTemplate: string;
+  allowCouponStacking: boolean;
+  websiteUrl: string;
+  updatedBy?: string;
+  updatedAtIso?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export const DEFAULT_LOYALTY_SETTINGS: LoyaltySettings = {
+  retentionEnabled: true,
+  retentionDays: 30,
+  retentionDiscountPercent: 10,
+  retentionExpiryDays: 14,
+  retentionMinSubtotal: 0,
+  retentionWhatsAppTemplate: 'bawa_retention_10',
+  birthdayEnabled: true,
+  birthdayDiscountPercent: 20,
+  birthdayExpiryDays: 7,
+  birthdayMinSubtotal: 0,
+  birthdaySingleProductOnly: true,
+  birthdayWhatsAppTemplate: 'bawa_birthday_20',
+  allowCouponStacking: false,
+  websiteUrl: 'https://bawaco.in',
+};
+
+export interface LoyaltyLogRecord {
+  id: string;
+  campaignKey: string;
+  campaignType: 'retention_30d' | 'birthday_20' | 'manual';
+  customerId: string;
+  customerName: string;
+  channel: LoyaltyChannel;
+  recipient: string;
+  couponCode: string;
+  status: LoyaltyDeliveryStatus;
+  provider: LoyaltyProvider;
+  providerMessageId: string;
+  attempts: number;
+  errorReason: string;
+  createdAtIso: string;
+  updatedAtIso: string;
+  createdAt?: Timestamp | null;
+}
+
+export interface LoyaltyProviderReadiness {
+  whatsappConfigured: boolean;
+  whatsappPhoneIdSet: boolean;
+  whatsappWebhookVerifySet: boolean;
+  whatsappAppSecretSet: boolean;
+  retentionTemplateName: string;
+  birthdayTemplateName: string;
+  resendConfigured: boolean;
+  smtpConfigured: boolean;
+  emailProvider: 'resend' | 'smtp' | 'none';
+  emailFrom: string;
+  cronSecretConfigured: boolean;
+  unsubscribeSecretConfigured: boolean;
+}
+
 

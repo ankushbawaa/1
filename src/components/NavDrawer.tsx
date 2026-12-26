@@ -7,6 +7,7 @@ import {
   CreditCard,
   FileSpreadsheet,
   FileText,
+  Gift,
   Heart,
   Home,
   Info,
@@ -37,7 +38,8 @@ export type NavPageRoute =
   | 'about'
   | 'order'
   | 'policies'
-  | 'feedback';
+  | 'feedback'
+  | 'unsubscribe';
 
 interface NavDrawerProps {
   open: boolean;
@@ -327,6 +329,24 @@ export function NavDrawer({
               <p className="px-4 text-[11px] uppercase tracking-[0.16em] text-[#8A6D3B] mb-1">
                 Owner Controls
               </p>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenOrdersTab('loyalty');
+                }}
+                className="w-full text-left px-4 py-2.5 flex items-start gap-3.5 text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+              >
+                <Gift className="w-4 h-4 mt-0.5 text-[#5C1D24] shrink-0" />
+                <div>
+                  <span className="block text-sm font-medium">
+                    Customer Loyalty &amp; Rewards
+                  </span>
+                  <span className="block text-xs text-[#5A554E]">
+                    30-day retention, birthday gifts &amp; coupons
+                  </span>
+                </div>
+              </button>
               <button
                 type="button"
                 onClick={() => {

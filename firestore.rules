@@ -120,7 +120,9 @@ service cloud.firestore {
           'refundId', 'refundStatus', 'status', 'items',
           'subtotal', 'shippingFee', 'giftPack', 'giftPackFee',
           'discountCode', 'discountAmount', 'totalAmount', 'notes',
-          'whatsappOptIn', 'awbNumber', 'courierName', 'invoiceNumber', 'invoiceId',
+          'whatsappOptIn', 'whatsappMarketingConsent', 'emailMarketingConsent',
+          'customerDob', 'dobConsentAcknowledged',
+          'awbNumber', 'courierName', 'invoiceNumber', 'invoiceId',
           'trackingUrl', 'trackingShared', 'trackingSharedAt', 'orderConfirmed', 'orderConfirmedAt',
           'packed', 'packedAt', 'packedBy', 'dispatchDate', 'dispatchedAt', 'dispatchedBy', 'deliveryDate',
           'invoiceEmailSent', 'invoiceEmailSentAt', 'invoiceEmailRecipient', 'invoiceEmailStatus', 'invoiceEmailFailureReason',
@@ -159,6 +161,10 @@ service cloud.firestore {
         data.totalAmount == data.subtotal + data.shippingFee + data.giftPackFee - discountAmt &&
         data.notes is string && data.notes.size() <= 400 &&
         (!('whatsappOptIn' in data) || data.whatsappOptIn is bool) &&
+        (!('whatsappMarketingConsent' in data) || data.whatsappMarketingConsent is bool) &&
+        (!('emailMarketingConsent' in data) || data.emailMarketingConsent is bool) &&
+        (!('customerDob' in data) || (data.customerDob is string && data.customerDob.size() <= 10 && data.customerDob.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$'))) &&
+        (!('dobConsentAcknowledged' in data) || data.dobConsentAcknowledged is bool) &&
         (!('awbNumber' in data) || (data.awbNumber is string && data.awbNumber.size() <= 40 && data.awbNumber.matches('^[a-zA-Z0-9\\-]*$'))) &&
         (!('courierName' in data) || (data.courierName is string && data.courierName.size() <= 60)) &&
         (!('invoiceNumber' in data) || (data.invoiceNumber is string && data.invoiceNumber.size() <= 64)) &&
@@ -267,7 +273,13 @@ service cloud.firestore {
 
     function isValidCoupon(data, code) {
       return data.keys().hasAll(['code', 'type', 'value', 'minSubtotal', 'active', 'description', 'updatedAt']) &&
-        data.keys().hasOnly(['code', 'type', 'value', 'minSubtotal', 'active', 'description', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'code', 'type', 'value', 'minSubtotal', 'active', 'description',
+          'campaignType', 'status', 'customerId', 'customerEmail', 'customerPhone', 'customerName',
+          'oneTimeUse', 'singleProductOnly', 'maxProducts', 'stackable',
+          'createdAtIso', 'expiresAtIso', 'redeemedAtIso', 'redeemedOrderNumber', 'redeemedByPaymentRef',
+          'campaignRunKey', 'updatedAt'
+        ]) &&
         data.code == code &&
         data.code.size() >= 3 && data.code.size() <= 24 &&
         data.code.matches('^[A-Z0-9\\-]+$') &&
@@ -276,7 +288,81 @@ service cloud.firestore {
         (data.minSubtotal is int || data.minSubtotal is float) && data.minSubtotal >= 0 && data.minSubtotal <= 500000 &&
         data.active is bool &&
         data.description is string && data.description.size() <= 120 &&
+        (!('campaignType' in data) || data.campaignType in ['general', 'retention_30d', 'birthday_20', 'manual']) &&
+        (!('status' in data) || data.status in ['active', 'redeemed', 'expired', 'paused']) &&
+        (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
+        (!('customerEmail' in data) || (data.customerEmail is string && data.customerEmail.size() <= 120)) &&
+        (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 24)) &&
+        (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 80)) &&
+        (!('oneTimeUse' in data) || data.oneTimeUse is bool) &&
+        (!('singleProductOnly' in data) || data.singleProductOnly is bool) &&
+        (!('maxProducts' in data) || (data.maxProducts is int && data.maxProducts >= 1 && data.maxProducts <= 20)) &&
+        (!('stackable' in data) || data.stackable is bool) &&
+        (!('createdAtIso' in data) || (data.createdAtIso is string && data.createdAtIso.size() <= 40)) &&
+        (!('expiresAtIso' in data) || (data.expiresAtIso is string && data.expiresAtIso.size() <= 40)) &&
+        (!('redeemedAtIso' in data) || (data.redeemedAtIso is string && data.redeemedAtIso.size() <= 40)) &&
+        (!('redeemedOrderNumber' in data) || (data.redeemedOrderNumber is string && data.redeemedOrderNumber.size() <= 24)) &&
+        (!('redeemedByPaymentRef' in data) || (data.redeemedByPaymentRef is string && data.redeemedByPaymentRef.size() <= 80)) &&
+        (!('campaignRunKey' in data) || (data.campaignRunKey is string && data.campaignRunKey.size() <= 160)) &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidLoyaltySettings(data) {
+      return data.keys().hasAll([
+          'retentionEnabled', 'retentionDays', 'retentionDiscountPercent', 'retentionExpiryDays',
+          'birthdayEnabled', 'birthdayDiscountPercent', 'birthdayExpiryDays', 'birthdaySingleProductOnly'
+        ]) &&
+        data.keys().hasOnly([
+          'retentionEnabled', 'retentionDays', 'retentionDiscountPercent', 'retentionExpiryDays',
+          'retentionMinSubtotal', 'retentionWhatsAppTemplate',
+          'birthdayEnabled', 'birthdayDiscountPercent', 'birthdayExpiryDays',
+          'birthdayMinSubtotal', 'birthdaySingleProductOnly', 'birthdayWhatsAppTemplate',
+          'allowCouponStacking', 'websiteUrl', 'updatedBy', 'updatedAtIso', 'updatedAt'
+        ]) &&
+        data.retentionEnabled is bool &&
+        data.retentionDays is int && data.retentionDays >= 1 && data.retentionDays <= 365 &&
+        (data.retentionDiscountPercent is int || data.retentionDiscountPercent is float) && data.retentionDiscountPercent >= 1 && data.retentionDiscountPercent <= 80 &&
+        data.retentionExpiryDays is int && data.retentionExpiryDays >= 1 && data.retentionExpiryDays <= 180 &&
+        (!('retentionMinSubtotal' in data) || ((data.retentionMinSubtotal is int || data.retentionMinSubtotal is float) && data.retentionMinSubtotal >= 0 && data.retentionMinSubtotal <= 500000)) &&
+        (!('retentionWhatsAppTemplate' in data) || (data.retentionWhatsAppTemplate is string && data.retentionWhatsAppTemplate.size() <= 100)) &&
+        data.birthdayEnabled is bool &&
+        (data.birthdayDiscountPercent is int || data.birthdayDiscountPercent is float) && data.birthdayDiscountPercent >= 1 && data.birthdayDiscountPercent <= 80 &&
+        data.birthdayExpiryDays is int && data.birthdayExpiryDays >= 1 && data.birthdayExpiryDays <= 90 &&
+        (!('birthdayMinSubtotal' in data) || ((data.birthdayMinSubtotal is int || data.birthdayMinSubtotal is float) && data.birthdayMinSubtotal >= 0 && data.birthdayMinSubtotal <= 500000)) &&
+        data.birthdaySingleProductOnly is bool &&
+        (!('birthdayWhatsAppTemplate' in data) || (data.birthdayWhatsAppTemplate is string && data.birthdayWhatsAppTemplate.size() <= 100)) &&
+        (!('allowCouponStacking' in data) || data.allowCouponStacking is bool) &&
+        (!('websiteUrl' in data) || (data.websiteUrl is string && data.websiteUrl.size() <= 200)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 120)) &&
+        (!('updatedAtIso' in data) || (data.updatedAtIso is string && data.updatedAtIso.size() <= 40)) &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidLoyaltyLog(data) {
+      return data.keys().hasAll([
+          'campaignKey', 'campaignType', 'customerId', 'customerName',
+          'channel', 'recipient', 'status', 'provider', 'attempts', 'createdAtIso', 'updatedAtIso'
+        ]) &&
+        data.keys().hasOnly([
+          'campaignKey', 'campaignType', 'customerId', 'customerName',
+          'channel', 'recipient', 'couponCode', 'status', 'provider',
+          'providerMessageId', 'attempts', 'errorReason', 'createdAtIso', 'updatedAtIso', 'createdAt'
+        ]) &&
+        data.campaignKey is string && data.campaignKey.size() <= 160 &&
+        data.campaignType in ['retention_30d', 'birthday_20', 'manual'] &&
+        data.customerId is string && data.customerId.size() <= 128 &&
+        data.customerName is string && data.customerName.size() <= 80 &&
+        data.channel in ['whatsapp', 'email'] &&
+        data.recipient is string && data.recipient.size() <= 120 &&
+        (!('couponCode' in data) || (data.couponCode is string && data.couponCode.size() <= 32)) &&
+        data.status in ['queued', 'accepted', 'sent', 'delivered', 'read', 'failed', 'skipped', 'not_configured'] &&
+        data.provider in ['meta_whatsapp', 'resend', 'smtp', 'none'] &&
+        (!('providerMessageId' in data) || (data.providerMessageId is string && data.providerMessageId.size() <= 160)) &&
+        data.attempts is int && data.attempts >= 0 && data.attempts <= 20 &&
+        (!('errorReason' in data) || (data.errorReason is string && data.errorReason.size() <= 300)) &&
+        data.createdAtIso is string && data.createdAtIso.size() <= 40 &&
+        data.updatedAtIso is string && data.updatedAtIso.size() <= 40 &&
+        (!('createdAt' in data) || data.createdAt is timestamp);
     }
 
     // --- Admins Lookup ---
@@ -591,15 +677,54 @@ service cloud.firestore {
       allow delete: if isAdmin() && isValidId(awbNumber);
     }
 
-    // --- Promo Coupons (Guest exact-code get only; admin list/manage) ---
+    // --- Promo & Loyalty Coupons (Exact-code get; atomic one-time redemption; admin manage) ---
     match /coupons/{code} {
       allow get: if isValidId(code) && code.matches('^[A-Z0-9\\-]+$');
-      allow list: if isAdmin();
-      allow create, update: if (
+      allow list: if isAdmin() || (
+        isVerifiedUser() && (
+          resource.data.customerId == request.auth.uid ||
+          resource.data.customerEmail == request.auth.token.email
+        )
+      );
+      allow create: if (
         isAdmin() &&
         isValidId(code) &&
         isValidCoupon(incoming(), code) &&
         incoming().updatedAt == request.time
+      );
+      allow update: if (
+        isValidId(code) &&
+        isValidCoupon(incoming(), code) &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            // Atomic one-time coupon redemption transition (cannot be reversed or alter discount)
+            existing().active == true &&
+            (!('status' in existing()) || existing().status == 'active') &&
+            (!('oneTimeUse' in existing()) || existing().oneTimeUse == true) &&
+            incoming().active == false &&
+            incoming().status == 'redeemed' &&
+            incoming().code == existing().code &&
+            incoming().type == existing().type &&
+            incoming().value == existing().value &&
+            incoming().minSubtotal == existing().minSubtotal &&
+            incoming().redeemedOrderNumber is string &&
+            incoming().redeemedOrderNumber.matches('^BC-[0-9]{6}$') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'active', 'redeemedAtIso', 'redeemedOrderNumber', 'redeemedByPaymentRef', 'updatedAt'
+            ]) &&
+            (
+              !('customerId' in existing()) ||
+              existing().customerId == '' ||
+              (isVerifiedUser() && (
+                existing().customerId == request.auth.uid ||
+                existing().customerEmail == request.auth.token.email
+              )) ||
+              existing().customerId.matches('^guest_.*')
+            )
+          )
+        )
       );
       allow delete: if isAdmin() && isValidId(code);
     }
@@ -712,17 +837,57 @@ service cloud.firestore {
       allow update, delete: if isAdmin() && isValidId(feedbackId);
     }
 
-    // --- Registered User Welcome-Email Sentinel (Self read/create/update; admin read) ---
+    // --- Registered User Profile, DOB & Communication Preferences (Self read/write; admin read/update) ---
     match /registeredUsers/{uid} {
-      allow get: if isAdmin() || (request.auth != null && request.auth.uid == uid);
+      allow get: if isAdmin() || (isValidId(uid) && isSignedIn() && request.auth.uid == uid);
       allow list: if isAdmin();
       allow create, update: if (
-        request.auth != null &&
-        request.auth.uid == uid &&
+        isValidId(uid) &&
+        incoming().keys().hasAll(['uid', 'welcomeEmailSent']) &&
+        incoming().keys().hasOnly([
+          'uid', 'email', 'fullName', 'phone', 'dateOfBirth', 'dobConsentAcknowledged',
+          'welcomeEmailSent', 'marketingOptOut', 'whatsappMarketingConsent',
+          'emailMarketingConsent', 'consentUpdatedAtIso', 'lastOrderAtIso'
+        ]) &&
         incoming().uid == uid &&
         incoming().welcomeEmailSent is bool &&
         (!('email' in incoming()) || (incoming().email is string && incoming().email.size() <= 120)) &&
-        (!('marketingOptOut' in incoming()) || incoming().marketingOptOut is bool)
+        (!('fullName' in incoming()) || (incoming().fullName is string && incoming().fullName.size() <= 80)) &&
+        (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 24)) &&
+        (!('dateOfBirth' in incoming()) || (incoming().dateOfBirth is string && incoming().dateOfBirth.size() <= 10 && incoming().dateOfBirth.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$'))) &&
+        (!('dobConsentAcknowledged' in incoming()) || incoming().dobConsentAcknowledged is bool) &&
+        (!('marketingOptOut' in incoming()) || incoming().marketingOptOut is bool) &&
+        (!('whatsappMarketingConsent' in incoming()) || incoming().whatsappMarketingConsent is bool) &&
+        (!('emailMarketingConsent' in incoming()) || incoming().emailMarketingConsent is bool) &&
+        (!('consentUpdatedAtIso' in incoming()) || (incoming().consentUpdatedAtIso is string && incoming().consentUpdatedAtIso.size() <= 40)) &&
+        (!('lastOrderAtIso' in incoming()) || (incoming().lastOrderAtIso is string && incoming().lastOrderAtIso.size() <= 40)) &&
+        (
+          isAdmin() ||
+          (isSignedIn() && request.auth.uid == uid)
+        )
+      );
+      allow delete: if false;
+    }
+
+    // --- Loyalty & Rewards Campaign Settings (Admin only) ---
+    match /loyaltySettings/{settingId} {
+      allow get, list: if isAdmin();
+      allow create, update: if (
+        isAdmin() &&
+        isValidId(settingId) &&
+        settingId == 'default' &&
+        isValidLoyaltySettings(incoming())
+      );
+      allow delete: if false;
+    }
+
+    // --- Loyalty & Rewards Delivery Audit Logs (Admin read/create/update; never deleted) ---
+    match /loyaltyLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create, update: if (
+        isAdmin() &&
+        isValidId(logId) &&
+        isValidLoyaltyLog(incoming())
       );
       allow delete: if false;
     }

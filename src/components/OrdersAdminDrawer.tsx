@@ -57,6 +57,8 @@ import {
 import { CatalogManager } from './CatalogManager';
 import { OrderManagementDashboard } from './OrderManagementDashboard';
 import { CustomerCommunicationCentre } from './CustomerCommunicationCentre';
+import { LoyaltyRewardsDashboard } from './LoyaltyRewardsDashboard';
+import { CustomerLoyaltyPreferencesCard } from './CustomerLoyaltyPreferencesCard';
 import { WorkspaceManager } from './WorkspaceManager';
 import { VirtualTryOnManager } from './VirtualTryOnManager';
 import { buildOrderEmailVars, triggerLifecycleEmail } from '../lib/emailAutomation';
@@ -79,6 +81,7 @@ interface IntegrationStatus {
 
 export type AdminDrawerTab =
   | 'oms'
+  | 'loyalty'
   | 'communications'
   | 'tryon'
   | 'orders'
@@ -1062,7 +1065,10 @@ export function OrdersAdminDrawer({
     >
       <div
         className={`w-full ${
-          (activeTab === 'oms' || activeTab === 'communications' || activeTab === 'tryon') &&
+          (activeTab === 'oms' ||
+            activeTab === 'loyalty' ||
+            activeTab === 'communications' ||
+            activeTab === 'tryon') &&
           isAdmin
             ? 'max-w-[96vw] xl:max-w-[1440px]'
             : 'max-w-3xl'
@@ -1125,6 +1131,7 @@ export function OrdersAdminDrawer({
                 {(
                   [
                     { id: 'oms', label: 'Order Management' },
+                    { id: 'loyalty', label: 'Customer Loyalty & Rewards' },
                     { id: 'communications', label: 'Email Centre' },
                     { id: 'tryon', label: 'Try-On Studio' },
                     { id: 'orders', label: `Orders (${orders.length})` },
@@ -1162,6 +1169,12 @@ export function OrdersAdminDrawer({
                     setOrders((prev) => prev.map((o) => (o.id === updated.id ? updated : o)))
                   }
                   onRefreshOrders={() => setRefreshTick((n) => n + 1)}
+                />
+              ) : activeTab === 'loyalty' && isAdmin ? (
+                <LoyaltyRewardsDashboard
+                  orders={orders}
+                  adminEmail={user?.email || 'master_admin'}
+                  onCouponsChanged={() => setRefreshTick((n) => n + 1)}
                 />
               ) : activeTab === 'communications' && isAdmin ? (
                 <CustomerCommunicationCentre
@@ -2114,6 +2127,10 @@ export function OrdersAdminDrawer({
                         ))}
                       </div>
                     </div>
+                  )}
+
+                  {!isAdmin && user && (
+                    <CustomerLoyaltyPreferencesCard user={user} />
                   )}
 
                   {loading ? (
