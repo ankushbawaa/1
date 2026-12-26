@@ -22,8 +22,8 @@ export function SizeGuideModal({
   effectiveWeightGrams,
   onClose,
 }: SizeGuideModalProps) {
-  const sizeGroup = (product.variantOptions || []).find((g) => g.type === 'size');
-  const hasMeasurements = sizeGroup?.values.some((v) => v.measurement);
+  const sizeGroup = (product.variantOptions || []).find((g) => g && g.type === 'size');
+  const hasMeasurements = Boolean(sizeGroup?.values && sizeGroup.values.some((v) => v && v.measurement));
 
   const activeBand =
     effectiveDropLengthMm <= 38

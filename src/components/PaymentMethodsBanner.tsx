@@ -116,6 +116,24 @@ export function PaymentMethodsBanner({
         </svg>
       </span>
     )},
+    { key: 'netbanking', label: 'Net Banking', render: (
+      <span className="inline-flex flex-col items-center justify-center font-sans font-bold text-[10px] tracking-tight text-[#141311] select-none">
+        <span className="uppercase tracking-[0.12em] text-[#072654]">Net Banking</span>
+        <span className="text-[8px] font-normal text-[#5A554E]">All Indian Banks</span>
+      </span>
+    )},
+    { key: 'debit', label: 'Debit Cards', render: (
+      <span className="inline-flex flex-col items-center justify-center font-sans font-bold text-[10px] tracking-tight text-[#141311] select-none">
+        <span className="uppercase tracking-[0.12em] text-[#072654]">Debit Cards</span>
+        <span className="text-[8px] font-normal text-[#5A554E]">Instant OTP Verification</span>
+      </span>
+    )},
+    { key: 'credit', label: 'Credit Cards', render: (
+      <span className="inline-flex flex-col items-center justify-center font-sans font-bold text-[10px] tracking-tight text-[#141311] select-none">
+        <span className="uppercase tracking-[0.12em] text-[#072654]">Credit Cards</span>
+        <span className="text-[8px] font-normal text-[#5A554E]">EMI &amp; Rewards</span>
+      </span>
+    )},
   ];
 
   return (
@@ -124,10 +142,12 @@ export function PaymentMethodsBanner({
       data-testid="payment-methods-banner"
     >
       <div className="relative bg-[#FCFAF6] border border-[#D9CDB8] rounded-xl p-6 sm:p-8 shadow-[0_2px_12px_rgba(20,19,17,0.03)] space-y-6">
-        {/* Top Centered Powered by Razorpay Heading */}
+        {/* Top Centered Heading */}
         <div className="text-center space-y-1">
-          <div className="inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-medium uppercase tracking-[0.16em] text-[#5A554E]">
-            <span>Powered by</span>
+          <h3 className="font-serif text-sm sm:text-base font-semibold uppercase tracking-[0.18em] text-[#141311]">
+            SECURE PAYMENTS — POWERED BY RAZORPAY
+          </h3>
+          <div className="inline-flex items-center justify-center gap-2 pt-1">
             <RazorpayLogoMark />
           </div>
         </div>
@@ -141,14 +161,14 @@ export function PaymentMethodsBanner({
 
         {/* Logo grid / row with subtle vertical separators */}
         <div
-          className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-9 items-center justify-items-center gap-y-6 gap-x-2 py-2"
+          className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-12 items-center justify-items-center gap-y-6 gap-x-2 py-2"
           aria-label="Accepted payment methods"
         >
           {items.map((item, idx) => (
             <div
               key={item.key}
               className={`flex items-center justify-center w-full px-2 py-1 ${
-                idx > 0 && idx % 3 !== 0 ? 'lg:border-l lg:border-[#D9CDB8]/60' : ''
+                idx > 0 && idx % 4 !== 0 ? 'lg:border-l lg:border-[#D9CDB8]/60' : ''
               }`}
             >
               <div className="h-9 flex items-center justify-center opacity-90 hover:opacity-100 transition-opacity">

@@ -115,10 +115,11 @@ export function findMatchingVariant(
 ): ProductVariant | null {
   if (!hasExplicitProductVariants(product)) return null;
   const groups = getProductOptionGroups(product);
-  const variants = product.variants || [];
+  const variants = Array.isArray(product.variants) ? product.variants : [];
 
   return (
     variants.find((variant) =>
+      variant?.attributes &&
       groups.every((group) => {
         const chosen = selectedAttributes[group.id];
         if (!chosen) return false;
@@ -145,9 +146,9 @@ export function getOptionValueStatus(
     return { exists: true, inStock, disabled: false };
   }
 
-  const variants = product.variants || [];
+  const variants = Array.isArray(product.variants) ? product.variants : [];
   const compatible = variants.filter((variant) => {
-    if (variant.attributes[groupId] !== value) return false;
+    if (!variant || !variant.attributes || variant.attributes[groupId] !== value) return false;
     return Object.entries(selectedAttributes).every(([otherKey, otherVal]) => {
       if (otherKey === groupId || !otherVal) return true;
       return variant.attributes[otherKey] === otherVal;
@@ -156,7 +157,7 @@ export function getOptionValueStatus(
 
   if (compatible.length === 0) {
     // Check if value exists in ANY combination (even incompatible with current selection)
-    const existsAnywhere = variants.some((v) => v.attributes[groupId] === value);
+    const existsAnywhere = variants.some((v) => v?.attributes && v.attributes[groupId] === value);
     return { exists: existsAnywhere, inStock: false, disabled: true };
   }
 
@@ -177,21 +178,21 @@ export function getInitialSelectedAttributes(product: Product): Record<string, s
 
   if (!hasExplicitProductVariants(product)) {
     // Legacy single-option finishes: pre-select first finish
-    if (groups.length === 1 && groups[0].values.length > 0) {
+    if (groups.length === 1 && groups[0].values && groups[0].values.length > 0) {
       initial[groups[0].id] = groups[0].values[0].value;
     }
     return initial;
   }
 
-  const variants = product.variants || [];
-  const firstInStock = variants.find((v) => v.available !== false && v.stockQty > 0);
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+  const firstInStock = variants.find((v) => v && v.available !== false && v.stockQty > 0);
   const fallback = firstInStock || variants[0];
 
   for (const group of groups) {
-    if (group.values.length === 1) {
+    if (group.values && group.values.length === 1) {
       // Only one possible value — never force a redundant click
       initial[group.id] = group.values[0].value;
-    } else if (fallback && fallback.attributes[group.id]) {
+    } else if (fallback?.attributes?.[group.id]) {
       // Pre-select a valid in-stock combination so users see accurate live price & imagery immediately
       initial[group.id] = fallback.attributes[group.id];
     }
@@ -378,7 +379,8 @@ export function generateVariantCombinations(
 
 /** Check if a product has any measurement/size option or dimensions relevant for a Size Guide. */
 export function hasSizeGuideContent(product: Product): boolean {
-  const hasSizeGroup = (product.variantOptions || []).some((g) => g.type === 'size');
+  if (!product) return false;
+  const hasSizeGroup = (product.variantOptions || []).some((g) => g && g.type === 'size');
   const hasDimensions =
     (typeof product.dropLengthMm === 'number' && product.dropLengthMm > 0) ||
     (typeof product.widthMm === 'number' && product.widthMm > 0);

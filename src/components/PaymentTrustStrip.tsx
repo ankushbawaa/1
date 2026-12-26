@@ -33,7 +33,7 @@ function PaymentMethodLogo({ method }: { method: RazorpayPaymentMethodKey }) {
   const frameClass =
     'inline-flex items-center justify-center h-6 px-2 bg-[#FFFFFF] border border-[#DDD8CF] rounded-[2px] shrink-0';
 
-  switch (method) {
+  switch (method as string) {
     case 'upi':
       return (
         <span className={frameClass} title="UPI" aria-label="UPI">
@@ -152,6 +152,17 @@ function PaymentMethodLogo({ method }: { method: RazorpayPaymentMethodKey }) {
           Netbanking
         </span>
       );
+    case 'cards':
+      return (
+        <span
+          className={`${frameClass} text-[10px] font-medium tracking-[0.04em] text-[#3F3B36]`}
+          title="Cards"
+        >
+          Cards
+        </span>
+      );
+    default:
+      return null;
   }
 }
 
