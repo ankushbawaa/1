@@ -1,4 +1,4 @@
-import { Camera, Heart } from 'lucide-react';
+import { Camera, Eye, Heart } from 'lucide-react';
 import {
   Product,
   formatINR,
@@ -38,6 +38,7 @@ export function ProductGridCard({
   const stockQty = product.stockQty ?? 12;
   const isSoldOut = stockQty <= 0;
   const isLowStock = stockQty > 0 && stockQty <= 3;
+  const primaryAlt = product.imageAlt?.trim() || `${product.name} — ${product.category} jhumka`;
 
   return (
     <article className="group h-full flex flex-col">
@@ -51,7 +52,9 @@ export function ProductGridCard({
         >
           <ResilientImage
             src={product.image}
-            alt={product.name}
+            alt={primaryAlt}
+            loading="lazy"
+            decoding="async"
             fallbackLabel={product.name}
             className={`w-full h-full object-cover transition-all duration-700 ease-out ${
               hoverImage
@@ -62,11 +65,17 @@ export function ProductGridCard({
           {hoverImage && (
             <ResilientImage
               src={hoverImage}
-              alt={`${product.name} worn on ear`}
+              alt={`${product.name} worn view`}
+              loading="lazy"
+              decoding="async"
               fallbackLabel={product.name}
               className="absolute inset-0 w-full h-full object-cover object-top opacity-0 transition-opacity duration-700 ease-out group-hover:opacity-100"
             />
           )}
+          <span className="hidden sm:inline-flex items-center gap-1.5 absolute bottom-3 right-3 px-2.5 py-1.5 bg-[#F8F6F1]/92 border border-[#DDD8CF] text-[10px] uppercase tracking-[0.12em] text-[#141311] opacity-0 group-hover:opacity-100 transition-opacity duration-300">
+            <Eye className="w-3 h-3" aria-hidden="true" />
+            Quick View
+          </span>
         </button>
 
         {onToggleWishlist && (
@@ -79,11 +88,11 @@ export function ProductGridCard({
                 : `Save ${product.name} to wishlist`
             }
             aria-pressed={wishlisted}
-            className="absolute top-3 right-3 w-9 h-9 flex items-center justify-center bg-[#F8F6F1]/90 border border-[#DDD8CF] text-[#141311] hover:border-[#8A6D3B] transition-colors"
+            className="absolute top-3 right-3 w-11 h-11 sm:w-9 sm:h-9 flex items-center justify-center bg-[#F8F6F1]/92 border border-[#DDD8CF] text-[#141311] hover:border-[#8A6D3B] transition-colors"
           >
             <Heart
               className={`w-4 h-4 ${
-                wishlisted ? 'fill-[#8A6D3B] text-[#8A6D3B]' : 'text-[#141311]'
+                wishlisted ? 'fill-[#5C1D24] text-[#5C1D24]' : 'text-[#141311]'
               }`}
               aria-hidden="true"
             />
@@ -98,7 +107,7 @@ export function ProductGridCard({
               onTryLive(product);
             }}
             aria-label={`Try ${product.name} live with camera`}
-            className="absolute top-3 left-3 px-2.5 h-8 flex items-center gap-1.5 bg-[#5C1D24]/92 text-[#F8F6F1] border border-[#DFD2BE]/40 text-[10px] uppercase tracking-[0.1em] font-medium hover:bg-[#49151B] transition-colors"
+            className="absolute top-3 left-3 px-2.5 min-h-[36px] sm:h-8 flex items-center gap-1.5 bg-[#5C1D24]/92 text-[#F8F6F1] border border-[#DFD2BE]/40 text-[10px] uppercase tracking-[0.1em] font-medium hover:bg-[#49151B] transition-colors"
           >
             <Camera className="w-3 h-3" aria-hidden="true" />
             <span>Try Live</span>
@@ -123,8 +132,8 @@ export function ProductGridCard({
             {product.weightGrams}g
           </span>
           {isLowStock ? (
-            <span className="text-[#8A6D3B] font-medium whitespace-nowrap">
-              Only {stockQty} left
+            <span className="text-[#5C1D24] font-medium whitespace-nowrap">
+              {stockQty} left
             </span>
           ) : savingsPct > 0 ? (
             <span className="text-[#8A6D3B] font-medium whitespace-nowrap">
@@ -165,7 +174,7 @@ export function ProductGridCard({
                     title={finish.label}
                     aria-label={`Select ${finish.label} finish for ${product.name}`}
                     onClick={() => onSelectFinish(product.id, finish.label)}
-                    className={`w-4 h-4 rounded-full border p-[2px] transition-colors shrink-0 ${
+                    className={`w-5 h-5 sm:w-4 sm:h-4 rounded-full border p-[2px] transition-colors shrink-0 ${
                       isActive
                         ? 'border-[#141311]'
                         : 'border-transparent hover:border-[#8A6D3B]'
@@ -199,7 +208,7 @@ export function ProductGridCard({
               type="button"
               disabled={isSoldOut}
               onClick={() => onAddToBag(product, chosenFinish, 1)}
-              className="py-2.5 px-3 border border-[#141311] text-[#141311] text-xs tracking-[0.04em] font-medium hover:bg-[#EFEDE7] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-[44px] sm:min-h-[40px] py-2.5 px-3 border border-[#141311] text-[#141311] text-xs tracking-[0.04em] font-medium hover:bg-[#EFEDE7] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
             >
               {isSoldOut ? 'Unavailable' : 'Add to Bag'}
             </button>
@@ -207,9 +216,9 @@ export function ProductGridCard({
               type="button"
               disabled={isSoldOut}
               onClick={() => onBookNow(product, chosenFinish, 1)}
-              className="py-2.5 px-3 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.04em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+              className="min-h-[44px] sm:min-h-[40px] py-2.5 px-3 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.04em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {isSoldOut ? 'Sold Out' : 'Book Order'}
+              {isSoldOut ? 'Sold Out' : 'Buy Now'}
             </button>
           </div>
         </div>

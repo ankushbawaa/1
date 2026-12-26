@@ -105,6 +105,7 @@ interface OrdersAdminDrawerProps {
   onSignOut: () => void;
   onSettingsUpdated: (settings: StoreSettings) => void;
   onProductsChanged: (next: Product[]) => void;
+  onPreviewProduct?: (product: Product) => void;
 }
 
 const STATUS_LABELS: Record<OrderStatus, string> = {
@@ -160,6 +161,7 @@ export function OrdersAdminDrawer({
   onSignOut,
   onSettingsUpdated,
   onProductsChanged,
+  onPreviewProduct,
 }: OrdersAdminDrawerProps) {
   const isAdmin =
     Boolean(user) &&
@@ -1193,6 +1195,7 @@ export function OrdersAdminDrawer({
                   products={products}
                   hasCloudProducts={hasCloudProducts}
                   onProductsChanged={onProductsChanged}
+                  onPreviewProduct={onPreviewProduct}
                 />
               ) : activeTab === 'invoices' && isAdmin ? (
                 <div className="space-y-8">

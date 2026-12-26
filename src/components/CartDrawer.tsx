@@ -1,8 +1,10 @@
 import { useEffect } from 'react';
-import { Minus, Plus, Trash2, X } from 'lucide-react';
+import { Heart, Minus, Plus, ShieldCheck, Trash2, X } from 'lucide-react';
 import {
   CartItem,
   FREE_SHIPPING_THRESHOLD,
+  GIFT_PACK_FEE,
+  Product,
   STANDARD_SHIPPING_FEE,
   formatINR,
 } from '../types';
@@ -11,18 +13,22 @@ import { ResilientImage } from './ResilientImage';
 interface CartDrawerProps {
   open: boolean;
   items: CartItem[];
+  products?: Product[];
   onClose: () => void;
   onUpdateQty: (productId: string, finish: string, delta: number) => void;
   onRemoveItem: (productId: string, finish: string) => void;
+  onSaveForLater?: (item: CartItem) => void;
   onProceedToBooking: () => void;
 }
 
 export function CartDrawer({
   open,
   items,
+  products = [],
   onClose,
   onUpdateQty,
   onRemoveItem,
+  onSaveForLater,
   onProceedToBooking,
 }: CartDrawerProps) {
   useEffect(() => {
@@ -41,6 +47,13 @@ export function CartDrawer({
     items.length === 0 || subtotal >= FREE_SHIPPING_THRESHOLD ? 0 : STANDARD_SHIPPING_FEE;
   const total = subtotal + shippingFee;
   const remainingForFree = Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal);
+  const progressPct = Math.min(100, Math.round((subtotal / FREE_SHIPPING_THRESHOLD) * 100));
+
+  const getMaxQty = (productId: string): number => {
+    const prod = products.find((p) => p.id === productId);
+    if (!prod || typeof prod.stockQty !== 'number') return 10;
+    return Math.max(1, Math.min(10, prod.stockQty));
+  };
 
   return (
     <div
@@ -62,7 +75,7 @@ export function CartDrawer({
             type="button"
             onClick={onClose}
             aria-label="Close shopping bag"
-            className="w-10 h-10 flex items-center justify-center text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+            className="w-11 h-11 sm:w-10 sm:h-10 flex items-center justify-center text-[#141311] hover:bg-[#EFEDE7] transition-colors"
           >
             <X className="w-4 h-4" />
           </button>
@@ -75,88 +88,123 @@ export function CartDrawer({
                 Your bag is empty
               </p>
               <p className="text-sm text-[#5A554E] mb-6 leading-relaxed">
-                Select any jhumka pair from the collection to begin your order booking.
+                Select any handcrafted jhumka pair from our collection to begin your order.
               </p>
               <button
                 type="button"
                 onClick={onClose}
-                className="px-6 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors"
+                className="min-h-[44px] px-6 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors"
               >
                 Explore Collection
               </button>
             </div>
           ) : (
             <div className="divide-y divide-[#DDD8CF]">
-              {items.map((item) => (
-                <div
-                  key={`${item.productId}-${item.finish}`}
-                  className="py-5 first:pt-0 flex gap-4"
-                >
-                  <div className="w-20 h-24 shrink-0 bg-[#EFEDE7] overflow-hidden">
-                    <ResilientImage
-                      src={item.image}
-                      alt={item.productName}
-                      fallbackLabel={item.productName}
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-start justify-between gap-2">
-                      <h3 className="font-serif text-lg text-[#141311] leading-snug">
-                        {item.productName}
-                      </h3>
-                      <button
-                        type="button"
-                        onClick={() => onRemoveItem(item.productId, item.finish)}
-                        aria-label={`Remove ${item.productName}`}
-                        className="p-1 text-[#767067] hover:text-[#141311] transition-colors shrink-0"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+              {items.map((item) => {
+                const maxQty = getMaxQty(item.productId);
+                const atStockCap = item.quantity >= maxQty;
+                return (
+                  <div
+                    key={`${item.productId}-${item.finish}`}
+                    className="py-5 first:pt-0 flex gap-4"
+                  >
+                    <div className="w-20 h-24 shrink-0 bg-[#EFEDE7] overflow-hidden border border-[#DDD8CF]">
+                      <ResilientImage
+                        src={item.image}
+                        alt={item.productName}
+                        loading="lazy"
+                        decoding="async"
+                        fallbackLabel={item.productName}
+                        className="w-full h-full object-cover"
+                      />
                     </div>
-                    <p className="text-xs text-[#5A554E] mt-0.5 mb-3">
-                      {item.finish}
-                    </p>
-                    <div className="flex items-center justify-between">
-                      <div className="inline-flex items-center border border-[#DDD8CF] bg-[#FFFFFF]">
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-start justify-between gap-2">
+                        <h3 className="font-serif text-lg text-[#141311] leading-snug">
+                          {item.productName}
+                        </h3>
                         <button
                           type="button"
-                          aria-label={`Decrease quantity for ${item.productName}`}
-                          onClick={() => onUpdateQty(item.productId, item.finish, -1)}
-                          className="w-8 h-8 flex items-center justify-center hover:bg-[#EFEDE7] transition-colors"
+                          onClick={() => onRemoveItem(item.productId, item.finish)}
+                          aria-label={`Remove ${item.productName}`}
+                          className="p-1.5 text-[#767067] hover:text-[#5C1D24] transition-colors shrink-0"
                         >
-                          <Minus className="w-3 h-3" />
-                        </button>
-                        <span className="w-8 text-center text-xs font-medium tabular-nums">
-                          {item.quantity}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label={`Increase quantity for ${item.productName}`}
-                          onClick={() => onUpdateQty(item.productId, item.finish, 1)}
-                          className="w-8 h-8 flex items-center justify-center hover:bg-[#EFEDE7] transition-colors"
-                        >
-                          <Plus className="w-3 h-3" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
-                      <span className="text-sm font-medium text-[#141311] tabular-nums">
-                        {formatINR(item.unitPrice * item.quantity)}
-                      </span>
+                      <p className="text-xs text-[#5A554E] mt-0.5">
+                        {item.finish} · {formatINR(item.unitPrice)} each
+                      </p>
+
+                      <div className="flex items-center justify-between mt-3">
+                        <div className="inline-flex items-center border border-[#DDD8CF] bg-[#FFFFFF]">
+                          <button
+                            type="button"
+                            aria-label={`Decrease quantity for ${item.productName}`}
+                            onClick={() => onUpdateQty(item.productId, item.finish, -1)}
+                            className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center hover:bg-[#EFEDE7] transition-colors"
+                          >
+                            <Minus className="w-3 h-3" />
+                          </button>
+                          <span className="w-8 text-center text-xs font-medium tabular-nums">
+                            {item.quantity}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={atStockCap}
+                            aria-label={`Increase quantity for ${item.productName}`}
+                            onClick={() => onUpdateQty(item.productId, item.finish, 1)}
+                            className="w-9 h-9 sm:w-8 sm:h-8 flex items-center justify-center hover:bg-[#EFEDE7] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
+                          >
+                            <Plus className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <span className="text-sm font-medium text-[#141311] tabular-nums">
+                          {formatINR(item.unitPrice * item.quantity)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2 mt-2">
+                        {onSaveForLater && (
+                          <button
+                            type="button"
+                            onClick={() => onSaveForLater(item)}
+                            className="inline-flex items-center gap-1 text-[11px] text-[#5A554E] hover:text-[#5C1D24] underline underline-offset-4 transition-colors"
+                          >
+                            <Heart className="w-3 h-3" aria-hidden="true" />
+                            Save for later
+                          </button>
+                        )}
+                        {atStockCap && (
+                          <span className="text-[10px] text-[#8A6D3B] ml-auto">
+                            Max available ({maxQty})
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
 
         {items.length > 0 && (
           <div className="border-t border-[#DDD8CF] bg-[#FFFFFF] px-6 py-5 space-y-4">
-            <p className="text-xs text-[#5A554E]">
-              {remainingForFree > 0
-                ? `Add ${formatINR(remainingForFree)} more for complimentary insured delivery.`
-                : 'Complimentary insured delivery applied.'}
-            </p>
+            <div className="space-y-1.5">
+              <p className="text-xs text-[#5A554E]">
+                {remainingForFree > 0
+                  ? `Add ${formatINR(remainingForFree)} more for complimentary insured delivery.`
+                  : 'Complimentary insured Pan-India delivery applied.'}
+              </p>
+              <div className="h-[2px] w-full bg-[#EFEDE7] overflow-hidden">
+                <div
+                  className="h-full bg-[#8A6D3B] transition-all duration-300"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+
             <div className="space-y-1.5 text-sm">
               <div className="flex justify-between text-[#5A554E]">
                 <span>Subtotal</span>
@@ -169,23 +217,29 @@ export function CartDrawer({
                 </span>
               </div>
               <div className="flex justify-between text-base font-medium text-[#141311] pt-2 border-t border-[#DDD8CF]">
-                <span>Total</span>
+                <span>Estimated Total</span>
                 <span className="tabular-nums">{formatINR(total)}</span>
               </div>
-              <p className="text-[11px] text-[#5A554E] pt-1">
-                Optional gift pack (+₹100) can be added during order booking.
+              <p className="text-[11px] text-[#5A554E] pt-1 leading-relaxed">
+                Taxes included where applicable. Optional keepsake gift pack (+{formatINR(GIFT_PACK_FEE)}) &amp; promo / birthday codes are applied at checkout.
               </p>
             </div>
+
             <button
               type="button"
               onClick={() => {
                 onClose();
                 onProceedToBooking();
               }}
-              className="w-full py-3 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors"
+              className="w-full min-h-[46px] py-3 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors"
             >
-              Proceed to Order Booking
+              Proceed to Checkout
             </button>
+
+            <p className="flex items-center justify-center gap-1.5 text-[11px] text-[#5A554E]">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#8A6D3B]" aria-hidden="true" />
+              Verified Razorpay &amp; Cash on Delivery · Guest checkout supported
+            </p>
           </div>
         )}
       </div>

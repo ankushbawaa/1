@@ -20,6 +20,7 @@ const POLICY_TABS: { id: PolicyTab; label: string }[] = [
   { id: 'shipping', label: 'Shipping & Delivery' },
   { id: 'returns', label: 'Returns & Exchanges' },
   { id: 'care', label: 'Care & Warranty' },
+  { id: 'faqs', label: 'FAQs' },
   { id: 'privacy', label: 'Privacy Policy' },
   { id: 'terms', label: 'Terms & Conditions' },
 ];
@@ -156,6 +157,49 @@ export function PoliciesPage({
               <p>
                 <strong className="text-[#141311]">Atelier Replating Assistance:</strong> Need a stone re-secured or pearl drop re-wired? Reach out via WhatsApp with photos and we will quote modest repair support.
               </p>
+            </>
+          )}
+
+          {activeTab === 'faqs' && (
+            <>
+              <h2 className="font-serif text-3xl text-[#141311]">Frequently Asked Questions</h2>
+              <div className="divide-y divide-[#DDD8CF]">
+                {[
+                  {
+                    q: 'Are Bawa & Co. jhumkas lightweight for long wear?',
+                    a: 'Each product page lists the exact weight per pair in grams and drop length in millimetres. Our everyday oxidized and meenakari designs start around 18–19g, while bridal kundan statement pairs range from 26–32g.',
+                  },
+                  {
+                    q: 'Do I need to create an account to place an order?',
+                    a: 'No. Guest Checkout is fully supported without signing in. You can also sign in with Google if you wish to view saved order history across devices.',
+                  },
+                  {
+                    q: 'What payment methods are accepted?',
+                    a: 'We accept UPI, Credit/Debit Cards, and Netbanking via server-verified Razorpay checkout, as well as Cash on Delivery across serviceable PIN codes.',
+                  },
+                  {
+                    q: 'How much is shipping?',
+                    a: `Insured Pan-India delivery is complimentary on orders of ${formatINR(FREE_SHIPPING_THRESHOLD)} and above. Orders below ${formatINR(FREE_SHIPPING_THRESHOLD)} carry a flat ${formatINR(STANDARD_SHIPPING_FEE)} shipping fee. Optional keepsake gift packaging is available for +${formatINR(GIFT_PACK_FEE)}.`,
+                  },
+                  {
+                    q: 'Can I return earrings if I change my mind?',
+                    a: 'For hygiene reasons, worn earrings cannot be returned. If a parcel arrives damaged in transit, missing a component, or incorrect, message us within 48 hours of delivery with your Order ID and an uncut unboxing video for a replacement or refund.',
+                  },
+                  {
+                    q: 'How do I track my parcel?',
+                    a: 'Visit the Track Order page and enter your Order ID (e.g. BC-123456) or courier AWB number. Guest tracking shows live dispatch status without exposing personal details.',
+                  },
+                  {
+                    q: 'How do Bawa & Co. loyalty & birthday rewards work?',
+                    a: 'When you opt in to promotional WhatsApp or email communications and share your date of birth, you may receive one-time personalised codes such as a 10% thank-you reward after 30 days or a 20% birthday reward valid on one product. You can opt out anytime.',
+                  },
+                ].map((item) => (
+                  <div key={item.q} className="py-4 first:pt-0 space-y-1.5">
+                    <h3 className="font-serif text-lg text-[#141311]">{item.q}</h3>
+                    <p className="text-sm text-[#5A554E] leading-relaxed">{item.a}</p>
+                  </div>
+                ))}
+              </div>
             </>
           )}
 

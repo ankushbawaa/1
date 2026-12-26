@@ -1,15 +1,30 @@
 import { useRef, useState } from 'react';
 import { User } from 'firebase/auth';
 import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
-import { Pencil, Plus, Trash2, Upload, X } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Eye,
+  Pencil,
+  Plus,
+  Trash2,
+  Upload,
+  X,
+} from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { PRODUCTS as STARTER_PRODUCTS } from '../data/products';
 import {
   BLUEPRINT_LIMITS,
+  IMAGE_TYPE_LABELS,
+  PRODUCT_IMAGE_TYPES,
   Product,
   ProductCategory,
   ProductFinish,
+  ProductImageMeta,
+  ProductImageType,
+  computeProductCompleteness,
   formatINR,
+  getProductGalleryMeta,
 } from '../types';
 import { ResilientImage } from './ResilientImage';
 
@@ -65,6 +80,7 @@ interface CatalogManagerProps {
   products: Product[];
   hasCloudProducts: boolean;
   onProductsChanged: (next: Product[]) => void;
+  onPreviewProduct?: (product: Product) => void;
 }
 
 function slugifyId(name: string): string {
@@ -82,11 +98,13 @@ export function CatalogManager({
   products,
   hasCloudProducts,
   onProductsChanged,
+  onPreviewProduct,
 }: CatalogManagerProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
 
   const [name, setName] = useState('');
+  const [sku, setSku] = useState('');
   const [category, setCategory] = useState<Exclude<ProductCategory, 'All'>>('Bridal Kundan');
   const [price, setPrice] = useState('2450');
   const [compareAtPrice, setCompareAtPrice] = useState('');
@@ -95,18 +113,37 @@ export function CatalogManager({
   const [gstRate, setGstRate] = useState('');
   const [weightGrams, setWeightGrams] = useState('24');
   const [dropLengthMm, setDropLengthMm] = useState('54');
+  const [widthMm, setWidthMm] = useState('');
   const [material, setMaterial] = useState('');
+  const [baseMetal, setBaseMetal] = useState('');
+  const [finishType, setFinishType] = useState('');
+  const [stoneType, setStoneType] = useState('');
+  const [color, setColor] = useState('');
+  const [closureType, setClosureType] = useState('');
+  const [countryOfOrigin, setCountryOfOrigin] = useState('');
   const [tag, setTag] = useState('');
+  const [featured, setFeatured] = useState(false);
   const [image, setImage] = useState(PRESET_IMAGES[0].src);
-  const [galleryImages, setGalleryImages] = useState<string[]>([]);
+  const [imageAlt, setImageAlt] = useState('');
+  const [galleryItems, setGalleryItems] = useState<ProductImageMeta[]>([]);
   const [galleryUrlDraft, setGalleryUrlDraft] = useState('');
+  const [galleryTypeDraft, setGalleryTypeDraft] = useState<ProductImageType>('closeup');
+  const [pendingSlotType, setPendingSlotType] = useState<ProductImageType>('closeup');
   const [uploadingMain, setUploadingMain] = useState(false);
   const [uploadingGallery, setUploadingGallery] = useState(false);
   const mainFileRef = useRef<HTMLInputElement>(null);
   const galleryFileRef = useRef<HTMLInputElement>(null);
+
   const [shortNote, setShortNote] = useState('');
   const [description, setDescription] = useState('');
-  const [careNote, setCareNote] = useState('Store flat in the provided suede pouch away from moisture.');
+  const [designInspiration, setDesignInspiration] = useState('');
+  const [stylingNotes, setStylingNotes] = useState('');
+  const [occasions, setOccasions] = useState('');
+  const [careNote, setCareNote] = useState(
+    'Store flat in the provided suede pouch away from moisture.'
+  );
+  const [seoTitle, setSeoTitle] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
   const [finishLabel, setFinishLabel] = useState('Antique Gold');
   const [finishHex, setFinishHex] = useState('#8A6D3B');
   const [secondFinishLabel, setSecondFinishLabel] = useState('');
@@ -119,6 +156,7 @@ export function CatalogManager({
   const resetForm = () => {
     setEditingId(null);
     setName('');
+    setSku('');
     setCategory('Bridal Kundan');
     setPrice('2450');
     setCompareAtPrice('');
@@ -127,14 +165,29 @@ export function CatalogManager({
     setGstRate('');
     setWeightGrams('24');
     setDropLengthMm('54');
+    setWidthMm('');
     setMaterial('');
+    setBaseMetal('');
+    setFinishType('');
+    setStoneType('');
+    setColor('');
+    setClosureType('');
+    setCountryOfOrigin('');
     setTag('');
+    setFeatured(false);
     setImage(PRESET_IMAGES[0].src);
-    setGalleryImages([]);
+    setImageAlt('');
+    setGalleryItems([]);
     setGalleryUrlDraft('');
+    setGalleryTypeDraft('closeup');
     setShortNote('');
     setDescription('');
+    setDesignInspiration('');
+    setStylingNotes('');
+    setOccasions('');
     setCareNote('Store flat in the provided suede pouch away from moisture.');
+    setSeoTitle('');
+    setSeoDescription('');
     setFinishLabel('Antique Gold');
     setFinishHex('#8A6D3B');
     setSecondFinishLabel('');
@@ -149,8 +202,10 @@ export function CatalogManager({
   };
 
   const openEditForm = (product: Product) => {
+    const meta = getProductGalleryMeta(product).slice(1);
     setEditingId(product.id);
     setName(product.name);
+    setSku(product.sku || '');
     setCategory(product.category);
     setPrice(String(product.price));
     setCompareAtPrice(
@@ -163,14 +218,29 @@ export function CatalogManager({
     setGstRate(typeof product.gstRate === 'number' ? String(product.gstRate) : '');
     setWeightGrams(String(product.weightGrams));
     setDropLengthMm(String(product.dropLengthMm));
+    setWidthMm(typeof product.widthMm === 'number' && product.widthMm > 0 ? String(product.widthMm) : '');
     setMaterial(product.material);
+    setBaseMetal(product.baseMetal || '');
+    setFinishType(product.finishType || '');
+    setStoneType(product.stoneType || '');
+    setColor(product.color || '');
+    setClosureType(product.closureType || '');
+    setCountryOfOrigin(product.countryOfOrigin || '');
     setTag(product.tag || '');
+    setFeatured(Boolean(product.featured));
     setImage(product.image);
-    setGalleryImages(product.galleryImages ? [...product.galleryImages] : []);
+    setImageAlt(product.imageAlt || '');
+    setGalleryItems(meta);
     setGalleryUrlDraft('');
+    setGalleryTypeDraft('closeup');
     setShortNote(product.shortNote);
     setDescription(product.description);
+    setDesignInspiration(product.designInspiration || '');
+    setStylingNotes(product.stylingNotes || '');
+    setOccasions(product.occasions || '');
     setCareNote(product.careNote);
+    setSeoTitle(product.seoTitle || '');
+    setSeoDescription(product.seoDescription || '');
     setFinishLabel(product.finishes[0]?.label || 'Antique Gold');
     setFinishHex(product.finishes[0]?.swatchHex || '#8A6D3B');
     setSecondFinishLabel(product.finishes[1]?.label || '');
@@ -195,17 +265,21 @@ export function CatalogManager({
     }
   };
 
-  const handleGalleryImageUpload = async (file: File | undefined) => {
+  const handleGalleryImageUpload = async (
+    file: File | undefined,
+    typeOverride?: ProductImageType
+  ) => {
     if (!file) return;
-    if (galleryImages.length >= 6) {
-      setErrorMsg('You can attach up to 6 gallery images per product.');
+    if (galleryItems.length >= 6) {
+      setErrorMsg('You can attach up to 6 extra gallery images per product.');
       return;
     }
     setUploadingGallery(true);
     setErrorMsg('');
     try {
       const url = await uploadImageFile(file);
-      setGalleryImages((prev) => [...prev, url].slice(0, 6));
+      const assignedType = typeOverride || pendingSlotType;
+      setGalleryItems((prev) => [...prev, { url, type: assignedType }].slice(0, 6));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Could not upload gallery photo.');
     } finally {
@@ -221,13 +295,18 @@ export function CatalogManager({
       setErrorMsg('Gallery URL must start with https://, /uploads/, /assets/, or /src/assets/.');
       return;
     }
-    if (galleryImages.length >= 6) {
+    if (galleryItems.length >= 6) {
       setErrorMsg('Maximum 6 extra gallery photos allowed.');
       return;
     }
-    setGalleryImages((prev) => [...prev, clean]);
+    setGalleryItems((prev) => [...prev, { url: clean, type: galleryTypeDraft }]);
     setGalleryUrlDraft('');
     setErrorMsg('');
+  };
+
+  const triggerSlotUpload = (type: ProductImageType) => {
+    setPendingSlotType(type);
+    galleryFileRef.current?.click();
   };
 
   const handleImportStarter = async () => {
@@ -246,6 +325,7 @@ export function CatalogManager({
           tag: p.tag || '',
           image: p.image,
           galleryImages: p.galleryImages || [],
+          imageMeta: getProductGalleryMeta(p),
           shortNote: p.shortNote,
           description: p.description,
           careNote: p.careNote,
@@ -273,7 +353,7 @@ export function CatalogManager({
         await setDoc(doc(db, 'products', p.id), docPayload);
       }
       onProductsChanged([...STARTER_PRODUCTS]);
-      setSuccessMsg('Starter 6 jhumkas imported — you can now edit or remove any pair.');
+      setSuccessMsg('Starter 6 jhumkas imported — you can now edit details, specs, and photos.');
     } catch (err) {
       setErrorMsg('Could not import starter catalog.');
       handleFirestoreError(err, OperationType.WRITE, 'products');
@@ -299,6 +379,7 @@ export function CatalogManager({
     const parsedStock = stockQty.trim() === '' ? 10 : Math.floor(Number(stockQty));
     const parsedWeight = Number(weightGrams);
     const parsedDrop = Number(dropLengthMm);
+    const parsedWidth = widthMm.trim() ? Number(widthMm) : 0;
 
     if (
       cleanName.length < BLUEPRINT_LIMITS.productName.min ||
@@ -377,7 +458,15 @@ export function CatalogManager({
         ? Math.max(0, Math.min(28, Number(gstRate)))
         : undefined;
 
-    const cleanGallery = galleryImages.filter((u) => isAllowedImageUrl(u)).slice(0, 6);
+    const cleanGalleryItems = galleryItems
+      .filter((item) => isAllowedImageUrl(item.url))
+      .slice(0, 6);
+    const cleanGalleryUrls = cleanGalleryItems.map((item) => item.url);
+    const combinedImageMeta: ProductImageMeta[] = [
+      { url: cleanImage, type: 'main', ...(imageAlt.trim() ? { alt: imageAlt.trim().slice(0, 160) } : {}) },
+      ...cleanGalleryItems,
+    ];
+
     const targetId = editingId || slugifyId(cleanName);
     setSaving(true);
     try {
@@ -391,13 +480,29 @@ export function CatalogManager({
         ...(parsedGstRate !== undefined ? { gstRate: parsedGstRate } : {}),
         weightGrams: parsedWeight,
         dropLengthMm: parsedDrop,
+        widthMm: Number.isFinite(parsedWidth) && parsedWidth > 0 ? parsedWidth : 0,
         material: cleanMaterial,
+        baseMetal: baseMetal.trim().slice(0, 80),
+        finishType: finishType.trim().slice(0, 80),
+        stoneType: stoneType.trim().slice(0, 100),
+        color: color.trim().slice(0, 60),
+        closureType: closureType.trim().slice(0, 80),
+        countryOfOrigin: countryOfOrigin.trim().slice(0, 60),
         tag: cleanTag.slice(0, BLUEPRINT_LIMITS.productTagMax),
+        featured,
+        sku: sku.trim().slice(0, 40),
         image: cleanImage,
-        galleryImages: cleanGallery,
+        imageAlt: imageAlt.trim().slice(0, 160),
+        galleryImages: cleanGalleryUrls,
+        imageMeta: combinedImageMeta,
         shortNote: cleanShort,
         description: cleanDesc,
+        designInspiration: designInspiration.trim().slice(0, 400),
+        stylingNotes: stylingNotes.trim().slice(0, 400),
+        occasions: occasions.trim().slice(0, 180),
         careNote: cleanCare.slice(0, BLUEPRINT_LIMITS.productCareNoteMax),
+        seoTitle: seoTitle.trim().slice(0, 120),
+        seoDescription: seoDescription.trim().slice(0, 240),
         finishes,
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
@@ -416,15 +521,30 @@ export function CatalogManager({
         gstRate: parsedGstRate,
         weightGrams: parsedWeight,
         dropLengthMm: parsedDrop,
+        widthMm: parsedWidth > 0 ? parsedWidth : undefined,
         material: cleanMaterial,
+        baseMetal: baseMetal.trim() || undefined,
+        finishType: finishType.trim() || undefined,
+        stoneType: stoneType.trim() || undefined,
+        color: color.trim() || undefined,
+        closureType: closureType.trim() || undefined,
+        countryOfOrigin: countryOfOrigin.trim() || undefined,
         tag: cleanTag || undefined,
+        featured,
+        sku: sku.trim() || prevProduct?.sku,
         image: cleanImage,
-        galleryImages: cleanGallery.length > 0 ? cleanGallery : undefined,
+        imageAlt: imageAlt.trim() || undefined,
+        galleryImages: cleanGalleryUrls.length > 0 ? cleanGalleryUrls : undefined,
+        imageMeta: combinedImageMeta,
         shortNote: cleanShort,
         description: cleanDesc,
+        designInspiration: designInspiration.trim() || undefined,
+        stylingNotes: stylingNotes.trim() || undefined,
+        occasions: occasions.trim() || undefined,
         careNote: cleanCare,
+        seoTitle: seoTitle.trim() || undefined,
+        seoDescription: seoDescription.trim() || undefined,
         finishes,
-        sku: prevProduct?.sku,
         tryOnEnabled: prevProduct?.tryOnEnabled,
         tryOnImage: prevProduct?.tryOnImage,
         tryOnLeftAsset: prevProduct?.tryOnLeftAsset,
@@ -445,7 +565,11 @@ export function CatalogManager({
 
       setShowForm(false);
       resetForm();
-      setSuccessMsg(exists ? 'Product updated live on your storefront.' : 'New jhumka added live to your storefront.');
+      setSuccessMsg(
+        exists
+          ? 'Product updated live on your storefront.'
+          : 'New jhumka added live to your storefront.'
+      );
     } catch (err) {
       setErrorMsg('Could not save product right now.');
       handleFirestoreError(err, OperationType.WRITE, `products/${targetId}`);
@@ -470,15 +594,21 @@ export function CatalogManager({
     }
   };
 
+  const attachedTypes = new Set<ProductImageType>([
+    'main',
+    ...galleryItems.map((g) => g.type),
+  ]);
+  const missingPhotoSlots = PRODUCT_IMAGE_TYPES.filter((t) => !attachedTypes.has(t));
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h3 className="font-serif text-xl text-[#141311]">
-            Manage Jhumkas &amp; Materials
+            Manage Products, Photos &amp; Completeness
           </h3>
           <p className="text-xs text-[#5A554E]">
-            Add new designs, update prices/materials, or paste any image link. Changes appear live for all buyers.
+            Upload labeled angles, complete specs, SEO metadata, and preview listings before publishing.
           </p>
         </div>
         {!showForm && (
@@ -496,7 +626,7 @@ export function CatalogManager({
       {!hasCloudProducts && !showForm && (
         <div className="bg-[#EFEDE7]/70 border border-[#DDD8CF] p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <p className="text-xs text-[#141311] leading-relaxed">
-            Your storefront is showing the 6 built-in starter jhumkas. Click import once to save them to your database so you can freely edit or delete any pair.
+            Your storefront is showing the 6 built-in starter jhumkas. Click import once to save them to your database so you can freely edit specs, upload back/side/close-up photos, or add SEO fields.
           </p>
           <button
             type="button"
@@ -521,10 +651,13 @@ export function CatalogManager({
       )}
 
       {showForm ? (
-        <form onSubmit={handleSave} className="bg-[#FFFFFF] border border-[#DDD8CF] p-4 sm:p-5 space-y-4">
+        <form
+          onSubmit={handleSave}
+          className="bg-[#FFFFFF] border border-[#DDD8CF] p-4 sm:p-5 space-y-5"
+        >
           <div className="flex items-center justify-between border-b border-[#DDD8CF] pb-3">
             <h4 className="font-serif text-lg text-[#141311]">
-              {editingId ? 'Edit Jhumka' : 'New Jhumka Listing'}
+              {editingId ? 'Edit Jhumka Listing' : 'New Jhumka Listing'}
             </h4>
             <button
               type="button"
@@ -539,8 +672,9 @@ export function CatalogManager({
             </button>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
+          {/* Core Identity */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+            <div className="sm:col-span-2">
               <label className="block text-xs font-medium text-[#141311] mb-1">
                 Product Name
               </label>
@@ -555,6 +689,22 @@ export function CatalogManager({
                 className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-[#141311] mb-1">
+                SKU Code
+              </label>
+              <input
+                type="text"
+                maxLength={40}
+                value={sku}
+                onChange={(e) => setSku(e.target.value)}
+                placeholder="BC-MK-001"
+                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs font-mono text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#141311] mb-1">
                 Category
@@ -573,9 +723,6 @@ export function CatalogManager({
                 ))}
               </select>
             </div>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-[#141311] mb-1">
                 Selling Price (₹)
@@ -592,7 +739,7 @@ export function CatalogManager({
             </div>
             <div>
               <label className="block text-xs font-medium text-[#141311] mb-1">
-                Compare-at MRP (₹)
+                MRP (optional ₹)
               </label>
               <input
                 type="number"
@@ -600,7 +747,7 @@ export function CatalogManager({
                 max={500000}
                 value={compareAtPrice}
                 onChange={(e) => setCompareAtPrice(e.target.value)}
-                placeholder="Optional"
+                placeholder="Only if genuine"
                 className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] tabular-nums focus:border-[#8A6D3B] focus:outline-none"
               />
             </div>
@@ -614,104 +761,43 @@ export function CatalogManager({
                 max={1000}
                 value={stockQty}
                 onChange={(e) => setStockQty(e.target.value)}
-                placeholder="10"
                 className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] tabular-nums focus:border-[#8A6D3B] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#141311] mb-1">
-                Weight (g)
-              </label>
-              <input
-                type="number"
-                required
-                min={1}
-                max={500}
-                value={weightGrams}
-                onChange={(e) => setWeightGrams(e.target.value)}
-                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] tabular-nums focus:border-[#8A6D3B] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#141311] mb-1">
-                Drop (mm)
-              </label>
-              <input
-                type="number"
-                required
-                min={1}
-                max={300}
-                value={dropLengthMm}
-                onChange={(e) => setDropLengthMm(e.target.value)}
-                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] tabular-nums focus:border-[#8A6D3B] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#141311] mb-1">
-                HSN Code (optional)
-              </label>
-              <input
-                type="text"
-                maxLength={16}
-                value={hsnCode}
-                onChange={(e) => setHsnCode(e.target.value)}
-                placeholder="Uses store default"
-                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs font-mono text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#141311] mb-1">
-                GST Rate % (optional)
-              </label>
-              <input
-                type="number"
-                step="0.5"
-                min={0}
-                max={28}
-                value={gstRate}
-                onChange={(e) => setGstRate(e.target.value)}
-                placeholder="Uses store default"
-                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs tabular-nums text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div>
-              <label className="block text-xs font-medium text-[#141311] mb-1">
-                Material / Craftsmanship
-              </label>
+          <div className="flex flex-wrap items-center gap-4 text-xs">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[#141311]">
               <input
-                type="text"
-                required
-                minLength={2}
-                maxLength={160}
-                value={material}
-                onChange={(e) => setMaterial(e.target.value)}
-                placeholder="Gold-plated brass, kundan stones, freshwater pearls"
-                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                type="checkbox"
+                checked={featured}
+                onChange={(e) => setFeatured(e.target.checked)}
+                className="accent-[#8A6D3B]"
               />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-[#141311] mb-1">
-                Highlight Label (optional)
-              </label>
+              Mark as Featured / Signature piece
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-[#5A554E]">Tag:</span>
               <input
                 type="text"
                 maxLength={32}
                 value={tag}
                 onChange={(e) => setTag(e.target.value)}
-                placeholder="New Arrival, Limited Run..."
-                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                placeholder="Best Seller, Limited Run…"
+                className="px-2.5 py-1 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
               />
             </div>
           </div>
 
-          <div className="space-y-3">
+          {/* Photography & Image View Type Tagging */}
+          <div className="pt-4 border-t border-[#DDD8CF] space-y-3">
+            <p className="text-[11px] uppercase tracking-[0.14em] text-[#8A6D3B] font-medium">
+              Photography &amp; Angle Labels
+            </p>
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="block text-xs font-medium text-[#141311]">
-                  Primary Product Photo
+                  Primary Photo (Studio Front)
                 </label>
                 <input
                   ref={mainFileRef}
@@ -724,10 +810,10 @@ export function CatalogManager({
                   type="button"
                   disabled={uploadingMain}
                   onClick={() => mainFileRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#DDD8CF] bg-[#FFFFFF] text-[11px] font-medium text-[#141311] hover:bg-[#EFEDE7] transition-colors disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#DDD8CF] bg-[#FFFFFF] text-[11px] font-medium text-[#141311] hover:bg-[#EFEDE7] disabled:opacity-60"
                 >
                   <Upload className="w-3 h-3" aria-hidden="true" />
-                  {uploadingMain ? 'Uploading…' : 'Upload Photo'}
+                  {uploadingMain ? 'Uploading…' : 'Upload Main'}
                 </button>
               </div>
               <input
@@ -760,116 +846,378 @@ export function CatalogManager({
               </div>
             </div>
 
-            <div className="pt-2 border-t border-[#DDD8CF]/70">
-              <div className="flex items-center justify-between gap-2 mb-1.5">
-                <label className="block text-xs font-medium text-[#141311]">
-                  Extra Gallery Photos (optional, up to 6 — e.g. on-ear &amp; box)
-                </label>
-                <input
-                  ref={galleryFileRef}
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={(e) => void handleGalleryImageUpload(e.target.files?.[0])}
-                />
-                <button
-                  type="button"
-                  disabled={uploadingGallery || galleryImages.length >= 6}
-                  onClick={() => galleryFileRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-[#DDD8CF] bg-[#FFFFFF] text-[11px] font-medium text-[#141311] hover:bg-[#EFEDE7] transition-colors disabled:opacity-50"
-                >
-                  <Upload className="w-3 h-3" aria-hidden="true" />
-                  {uploadingGallery ? 'Uploading…' : 'Add Photo'}
-                </button>
-              </div>
-              <div className="flex gap-2 mb-2">
-                <input
-                  type="text"
-                  maxLength={400}
-                  value={galleryUrlDraft}
-                  onChange={(e) => setGalleryUrlDraft(e.target.value)}
-                  placeholder="Or paste https:// gallery image URL"
-                  className="flex-1 px-3 py-1.5 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddGalleryUrl}
-                  className="px-3 py-1.5 border border-[#DDD8CF] bg-[#FFFFFF] text-xs text-[#141311] hover:bg-[#EFEDE7]"
-                >
-                  Add
-                </button>
-              </div>
-              {galleryImages.length > 0 && (
+            {/* Extra Gallery with Type Assignment */}
+            <input
+              ref={galleryFileRef}
+              type="file"
+              accept="image/jpeg,image/png,image/webp"
+              className="hidden"
+              onChange={(e) => void handleGalleryImageUpload(e.target.files?.[0])}
+            />
+            {missingPhotoSlots.length > 0 && (
+              <div className="bg-[#F8F6F1] border border-dashed border-[#DDD8CF] p-3 space-y-2">
+                <p className="text-[11px] text-[#5A554E]">
+                  Recommended shots not yet uploaded — click any slot to upload real photography:
+                </p>
                 <div className="flex flex-wrap gap-2">
-                  {galleryImages.map((src, idx) => (
-                    <div
-                      key={`${src}-${idx}`}
-                      className="relative w-12 h-14 border border-[#DDD8CF] bg-[#EFEDE7] overflow-hidden"
+                  {missingPhotoSlots.map((slot) => (
+                    <button
+                      key={slot}
+                      type="button"
+                      disabled={uploadingGallery || galleryItems.length >= 6}
+                      onClick={() => triggerSlotUpload(slot)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 border border-[#DDD8CF] bg-[#FFFFFF] text-[11px] text-[#141311] hover:border-[#8A6D3B] disabled:opacity-45"
                     >
-                      <img src={src} alt={`Gallery ${idx + 1}`} className="w-full h-full object-cover" />
-                      <button
-                        type="button"
-                        aria-label={`Remove gallery image ${idx + 1}`}
-                        onClick={() =>
-                          setGalleryImages((prev) => prev.filter((_, i) => i !== idx))
-                        }
-                        className="absolute top-0.5 right-0.5 w-4 h-4 bg-[#141311]/80 text-[#F8F6F1] flex items-center justify-center"
-                      >
-                        <X className="w-2.5 h-2.5" />
-                      </button>
-                    </div>
+                      <Upload className="w-3 h-3 text-[#8A6D3B]" aria-hidden="true" />
+                      {IMAGE_TYPE_LABELS[slot]}
+                    </button>
                   ))}
                 </div>
-              )}
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                maxLength={400}
+                value={galleryUrlDraft}
+                onChange={(e) => setGalleryUrlDraft(e.target.value)}
+                placeholder="Or paste https:// image URL"
+                className="flex-1 px-3 py-1.5 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+              />
+              <select
+                aria-label="Gallery image type"
+                value={galleryTypeDraft}
+                onChange={(e) => setGalleryTypeDraft(e.target.value as ProductImageType)}
+                className="px-2.5 py-1.5 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+              >
+                {PRODUCT_IMAGE_TYPES.filter((t) => t !== 'main').map((t) => (
+                  <option key={t} value={t}>
+                    {IMAGE_TYPE_LABELS[t]}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={handleAddGalleryUrl}
+                className="px-3 py-1.5 border border-[#DDD8CF] bg-[#FFFFFF] text-xs text-[#141311] hover:bg-[#EFEDE7]"
+              >
+                Add
+              </button>
+            </div>
+
+            {galleryItems.length > 0 && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                {galleryItems.map((item, idx) => (
+                  <div
+                    key={`${item.url}-${idx}`}
+                    className="flex items-center gap-2.5 p-2 border border-[#DDD8CF] bg-[#F8F6F1]"
+                  >
+                    <img
+                      src={item.url}
+                      alt={IMAGE_TYPE_LABELS[item.type]}
+                      className="w-10 h-12 object-cover border border-[#DDD8CF] shrink-0"
+                    />
+                    <select
+                      aria-label={`Assign angle for gallery photo ${idx + 1}`}
+                      value={item.type}
+                      onChange={(e) => {
+                        const nextType = e.target.value as ProductImageType;
+                        setGalleryItems((prev) =>
+                          prev.map((g, i) => (i === idx ? { ...g, type: nextType } : g))
+                        );
+                      }}
+                      className="flex-1 min-w-0 px-2 py-1 bg-[#FFFFFF] border border-[#DDD8CF] text-[11px] text-[#141311]"
+                    >
+                      {PRODUCT_IMAGE_TYPES.filter((t) => t !== 'main').map((t) => (
+                        <option key={t} value={t}>
+                          {IMAGE_TYPE_LABELS[t]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      aria-label={`Remove gallery image ${idx + 1}`}
+                      onClick={() =>
+                        setGalleryItems((prev) => prev.filter((_, i) => i !== idx))
+                      }
+                      className="p-1 text-[#767067] hover:text-[#8C2D2D]"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Structured Specifications */}
+          <div className="pt-4 border-t border-[#DDD8CF] space-y-3">
+            <p className="text-[11px] uppercase tracking-[0.14em] text-[#8A6D3B] font-medium">
+              Verified Specifications (leave blank if unverified)
+            </p>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Weight (g)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={500}
+                  value={weightGrams}
+                  onChange={(e) => setWeightGrams(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs tabular-nums text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Drop Length (mm)
+                </label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  max={300}
+                  value={dropLengthMm}
+                  onChange={(e) => setDropLengthMm(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs tabular-nums text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Width (mm)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={200}
+                  value={widthMm}
+                  onChange={(e) => setWidthMm(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs tabular-nums text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Base Metal
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={baseMetal}
+                  onChange={(e) => setBaseMetal(e.target.value)}
+                  placeholder="Brass / Alloy"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Finish / Plating
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={finishType}
+                  onChange={(e) => setFinishType(e.target.value)}
+                  placeholder="Antique gold matte"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Stone Type
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={stoneType}
+                  onChange={(e) => setStoneType(e.target.value)}
+                  placeholder="Polki kundan, pearls"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Colour Tone
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={color}
+                  onChange={(e) => setColor(e.target.value)}
+                  placeholder="Antique Gold / Blush"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Closure / Backing
+                </label>
+                <input
+                  type="text"
+                  maxLength={80}
+                  value={closureType}
+                  onChange={(e) => setClosureType(e.target.value)}
+                  placeholder="Push-back post"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Country of Origin
+                </label>
+                <input
+                  type="text"
+                  maxLength={60}
+                  value={countryOfOrigin}
+                  onChange={(e) => setCountryOfOrigin(e.target.value)}
+                  placeholder="India"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Material Summary
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={160}
+                  value={material}
+                  onChange={(e) => setMaterial(e.target.value)}
+                  placeholder="Gold-plated brass, kundan stones"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  HSN Code (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={16}
+                  value={hsnCode}
+                  onChange={(e) => setHsnCode(e.target.value)}
+                  placeholder="Uses store default"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs font-mono text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  GST Rate % (optional)
+                </label>
+                <input
+                  type="number"
+                  step="0.5"
+                  min={0}
+                  max={28}
+                  value={gstRate}
+                  onChange={(e) => setGstRate(e.target.value)}
+                  placeholder="Uses store default"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs tabular-nums text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[#141311] mb-1">
-              Short Card Line
-            </label>
-            <input
-              type="text"
-              required
-              minLength={2}
-              maxLength={140}
-              value={shortNote}
-              onChange={(e) => setShortNote(e.target.value)}
-              placeholder="Hand-carved floral dome with pearl clusters"
-              className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
-            />
+          {/* Copy & Storytelling */}
+          <div className="pt-4 border-t border-[#DDD8CF] space-y-3">
+            <p className="text-[11px] uppercase tracking-[0.14em] text-[#8A6D3B] font-medium">
+              Copy &amp; Storytelling
+            </p>
+            <div>
+              <label className="block text-xs font-medium text-[#141311] mb-1">
+                Short Card Line
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={140}
+                value={shortNote}
+                onChange={(e) => setShortNote(e.target.value)}
+                placeholder="Hand-carved floral dome with pearl clusters"
+                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#141311] mb-1">
+                Full Description
+              </label>
+              <textarea
+                rows={3}
+                required
+                minLength={5}
+                maxLength={600}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Describe craftsmanship, comfort, and silhouette…"
+                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none resize-none"
+              />
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Design Inspiration (optional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  value={designInspiration}
+                  onChange={(e) => setDesignInspiration(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none resize-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Styling Suggestions (optional)
+                </label>
+                <textarea
+                  rows={2}
+                  maxLength={400}
+                  value={stylingNotes}
+                  onChange={(e) => setStylingNotes(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none resize-none"
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Occasion Suitability (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={180}
+                  value={occasions}
+                  onChange={(e) => setOccasions(e.target.value)}
+                  placeholder="Weddings, Sangeet, Festive Wear"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Care Instructions
+                </label>
+                <input
+                  type="text"
+                  maxLength={220}
+                  value={careNote}
+                  onChange={(e) => setCareNote(e.target.value)}
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+            </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[#141311] mb-1">
-              Full Description
-            </label>
-            <textarea
-              rows={3}
-              required
-              minLength={5}
-              maxLength={600}
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder="Describe the design inspiration, comfort, and festive pairing…"
-              className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none resize-none"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#141311] mb-1">
-              Care Instructions
-            </label>
-            <input
-              type="text"
-              maxLength={220}
-              value={careNote}
-              onChange={(e) => setCareNote(e.target.value)}
-              className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
-            />
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {/* Finishes */}
+          <div className="pt-4 border-t border-[#DDD8CF] grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div className="flex items-end gap-2">
               <div className="flex-1">
                 <label className="block text-xs font-medium text-[#141311] mb-1">
@@ -916,7 +1264,55 @@ export function CatalogManager({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 pt-2">
+          {/* SEO & Accessibility Metadata */}
+          <div className="pt-4 border-t border-[#DDD8CF] space-y-3">
+            <p className="text-[11px] uppercase tracking-[0.14em] text-[#8A6D3B] font-medium">
+              SEO &amp; Image Alt Text
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  SEO Title (optional)
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={seoTitle}
+                  onChange={(e) => setSeoTitle(e.target.value)}
+                  placeholder="Maharani Polki Kundan Jhumka | Bawa & Co."
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-[#141311] mb-1">
+                  Primary Image Alt Text
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={imageAlt}
+                  onChange={(e) => setImageAlt(e.target.value)}
+                  placeholder="Antique gold polki kundan bridal jhumka"
+                  className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-[#141311] mb-1">
+                SEO Meta Description (optional)
+              </label>
+              <textarea
+                rows={2}
+                maxLength={240}
+                value={seoDescription}
+                onChange={(e) => setSeoDescription(e.target.value)}
+                placeholder="Concise search snippet (under 160 chars recommended)…"
+                className="w-full px-3 py-2 bg-[#F8F6F1] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none resize-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="submit"
               disabled={saving}
@@ -938,52 +1334,112 @@ export function CatalogManager({
         </form>
       ) : (
         <div className="divide-y divide-[#DDD8CF]">
-          {products.map((product) => (
-            <div
-              key={product.id}
-              className="py-3.5 first:pt-0 flex items-center gap-3.5"
-            >
-              <div className="w-14 h-14 shrink-0 bg-[#EFEDE7] overflow-hidden border border-[#DDD8CF]">
-                <ResilientImage
-                  src={product.image}
-                  alt={product.name}
-                  fallbackLabel={product.name}
-                  className="w-full h-full object-cover"
-                />
+          {products.map((product) => {
+            const comp = computeProductCompleteness(product);
+            const badges: { label: string; ok: boolean }[] = [
+              { label: 'Images', ok: comp.images },
+              { label: 'Copy', ok: comp.description },
+              { label: 'Specs', ok: comp.specs },
+              { label: 'Pricing', ok: comp.pricing },
+              { label: 'SEO', ok: comp.seo },
+            ];
+            return (
+              <div
+                key={product.id}
+                className="py-4 first:pt-0 space-y-2.5"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-14 h-16 shrink-0 bg-[#EFEDE7] overflow-hidden border border-[#DDD8CF]">
+                    <ResilientImage
+                      src={product.image}
+                      alt={product.name}
+                      loading="lazy"
+                      decoding="async"
+                      fallbackLabel={product.name}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <p className="font-serif text-base text-[#141311] leading-snug truncate">
+                      {product.name}
+                      {product.featured && (
+                        <span className="ml-2 text-[10px] font-sans uppercase tracking-[0.1em] text-[#8A6D3B]">
+                          Featured
+                        </span>
+                      )}
+                    </p>
+                    <p className="text-xs text-[#5A554E] truncate tabular-nums">
+                      {product.sku ? `${product.sku} · ` : ''}
+                      {product.category} · {formatINR(product.price)}
+                      {product.compareAtPrice && product.compareAtPrice > product.price
+                        ? ` (MRP ${formatINR(product.compareAtPrice)})`
+                        : ''}{' '}
+                      · {product.stockQty ?? 10} in stock
+                    </p>
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1.5">
+                      <span
+                        className={`text-[10px] font-medium tabular-nums ${
+                          comp.percent === 100 ? 'text-[#2B5D3A]' : 'text-[#8A6D3B]'
+                        }`}
+                      >
+                        {comp.percent}% complete
+                      </span>
+                      {badges.map((b) => (
+                        <span
+                          key={b.label}
+                          className={`inline-flex items-center gap-1 text-[10px] ${
+                            b.ok ? 'text-[#2B5D3A]' : 'text-[#767067]'
+                          }`}
+                        >
+                          {b.ok ? (
+                            <CheckCircle2 className="w-3 h-3" aria-hidden="true" />
+                          ) : (
+                            <AlertCircle className="w-3 h-3 text-[#8A6D3B]" aria-hidden="true" />
+                          )}
+                          {b.label}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {onPreviewProduct && (
+                      <button
+                        type="button"
+                        aria-label={`Preview ${product.name}`}
+                        title="Preview storefront page"
+                        onClick={() => onPreviewProduct(product)}
+                        className="p-2 text-[#5A554E] hover:text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      aria-label={`Edit ${product.name}`}
+                      onClick={() => openEditForm(product)}
+                      className="p-2 text-[#5A554E] hover:text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+                    >
+                      <Pencil className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete ${product.name}`}
+                      disabled={saving}
+                      onClick={() => void handleDelete(product)}
+                      className="p-2 text-[#767067] hover:text-[#8C2D2D] hover:bg-[#FDF5F5] transition-colors disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+                {comp.missingItems.length > 0 && (
+                  <p className="text-[11px] text-[#5A554E] pl-[70px] leading-snug">
+                    Missing: {comp.missingItems.join(' · ')}
+                  </p>
+                )}
               </div>
-              <div className="flex-1 min-w-0">
-                <p className="font-serif text-base text-[#141311] leading-snug truncate">
-                  {product.name}
-                </p>
-                <p className="text-xs text-[#5A554E] truncate tabular-nums">
-                  {product.category} · {formatINR(product.price)}
-                  {product.compareAtPrice && product.compareAtPrice > product.price
-                    ? ` (MRP ${formatINR(product.compareAtPrice)})`
-                    : ''}{' '}
-                  · {product.stockQty ?? 10} in stock
-                </p>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  aria-label={`Edit ${product.name}`}
-                  onClick={() => openEditForm(product)}
-                  className="p-2 text-[#5A554E] hover:text-[#141311] hover:bg-[#EFEDE7] transition-colors"
-                >
-                  <Pencil className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label={`Delete ${product.name}`}
-                  disabled={saving}
-                  onClick={() => void handleDelete(product)}
-                  className="p-2 text-[#767067] hover:text-[#8C2D2D] hover:bg-[#FDF5F5] transition-colors disabled:opacity-50"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       )}
     </div>

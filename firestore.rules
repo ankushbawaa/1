@@ -230,8 +230,11 @@ service cloud.firestore {
           'name', 'category', 'price', 'compareAtPrice', 'stockQty',
           'hsnCode', 'gstRate',
           'weightGrams', 'dropLengthMm', 'material', 'tag', 'image',
-          'galleryImages', 'shortNote', 'description', 'careNote',
+          'galleryImages', 'imageMeta', 'imageAlt', 'shortNote', 'description', 'careNote',
           'finishes',
+          'baseMetal', 'finishType', 'stoneType', 'color', 'widthMm', 'closureType',
+          'countryOfOrigin', 'designInspiration', 'stylingNotes', 'occasions',
+          'featured', 'seoTitle', 'seoDescription',
           'sku', 'tryOnEnabled', 'tryOnImage', 'tryOnLeftAsset', 'tryOnRightAsset',
           'tryOnModel3dUrl', 'tryOnWidthMm', 'tryOnAnchorX', 'tryOnAnchorY',
           'tryOnScale', 'tryOnRotationDeg',
@@ -250,11 +253,26 @@ service cloud.firestore {
         data.tag is string && data.tag.size() <= 32 &&
         isValidImageUrl(data.image) &&
         (!('galleryImages' in data) || (data.galleryImages is list && data.galleryImages.size() <= 6)) &&
+        (!('imageMeta' in data) || (data.imageMeta is list && data.imageMeta.size() <= 7)) &&
+        (!('imageAlt' in data) || (data.imageAlt is string && data.imageAlt.size() <= 160)) &&
         data.shortNote is string && data.shortNote.size() >= 2 && data.shortNote.size() <= 140 &&
         data.description is string && data.description.size() >= 5 && data.description.size() <= 600 &&
         data.careNote is string && data.careNote.size() <= 220 &&
         data.finishes is list && data.finishes.size() >= 1 && data.finishes.size() <= 6 &&
         isValidProductFinish(data.finishes[0]) &&
+        (!('baseMetal' in data) || (data.baseMetal is string && data.baseMetal.size() <= 80)) &&
+        (!('finishType' in data) || (data.finishType is string && data.finishType.size() <= 80)) &&
+        (!('stoneType' in data) || (data.stoneType is string && data.stoneType.size() <= 100)) &&
+        (!('color' in data) || (data.color is string && data.color.size() <= 60)) &&
+        (!('widthMm' in data) || ((data.widthMm is int || data.widthMm is float) && data.widthMm >= 0 && data.widthMm <= 200)) &&
+        (!('closureType' in data) || (data.closureType is string && data.closureType.size() <= 80)) &&
+        (!('countryOfOrigin' in data) || (data.countryOfOrigin is string && data.countryOfOrigin.size() <= 60)) &&
+        (!('designInspiration' in data) || (data.designInspiration is string && data.designInspiration.size() <= 400)) &&
+        (!('stylingNotes' in data) || (data.stylingNotes is string && data.stylingNotes.size() <= 400)) &&
+        (!('occasions' in data) || (data.occasions is string && data.occasions.size() <= 180)) &&
+        (!('featured' in data) || data.featured is bool) &&
+        (!('seoTitle' in data) || (data.seoTitle is string && data.seoTitle.size() <= 120)) &&
+        (!('seoDescription' in data) || (data.seoDescription is string && data.seoDescription.size() <= 240)) &&
         (!('sku' in data) || (data.sku is string && data.sku.size() <= 40)) &&
         (!('tryOnEnabled' in data) || data.tryOnEnabled is bool) &&
         (!('tryOnImage' in data) || (data.tryOnImage is string && data.tryOnImage.size() <= 400)) &&
@@ -735,11 +753,13 @@ service cloud.firestore {
       allow create: if (
         isValidId(subId) &&
         incoming().keys().hasAll(['email', 'createdAt']) &&
-        incoming().keys().hasOnly(['email', 'createdAt']) &&
+        incoming().keys().hasOnly(['email', 'consent', 'consentAtIso', 'createdAt']) &&
         incoming().email is string &&
         incoming().email.size() >= 5 &&
         incoming().email.size() <= 120 &&
         incoming().email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+        (!('consent' in incoming()) || incoming().consent is bool) &&
+        (!('consentAtIso' in incoming()) || (incoming().consentAtIso is string && incoming().consentAtIso.size() <= 40)) &&
         incoming().createdAt == request.time
       );
       allow update: if false;

@@ -1,8 +1,8 @@
 @import "tailwindcss";
 
 @theme {
-  --font-serif: "Bodoni Moda", "Didot", Georgia, "Times New Roman", serif;
-  --font-sans: "Jost", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-serif: "Source Serif 4", "Libre Baskerville", Georgia, "Times New Roman", serif;
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 
   /* Bawa & Co. Haute Joaillerie Palette — 60 / 30 / 10 */
   --color-alabaster: #F8F6F1;
@@ -23,16 +23,21 @@
     background-color: var(--color-alabaster);
     color: var(--color-obsidian);
     scroll-behavior: smooth;
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
 
   body {
     overflow-x: clip;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
 
   h1, h2, h3, .font-display {
     font-family: var(--font-serif);
     text-wrap: balance;
     font-optical-sizing: auto;
+    letter-spacing: -0.01em;
   }
 
   button:not(:disabled),

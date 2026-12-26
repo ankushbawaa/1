@@ -13,6 +13,41 @@ export interface ProductFinish {
   swatchHex: string;
 }
 
+export type ProductImageType =
+  | 'main'
+  | 'closeup'
+  | 'back'
+  | 'side'
+  | 'model'
+  | 'packaging'
+  | 'scale';
+
+export const PRODUCT_IMAGE_TYPES: ProductImageType[] = [
+  'main',
+  'closeup',
+  'back',
+  'side',
+  'model',
+  'packaging',
+  'scale',
+];
+
+export const IMAGE_TYPE_LABELS: Record<ProductImageType, string> = {
+  main: 'Studio Front',
+  closeup: 'Detail Close-up',
+  back: 'Back View',
+  side: 'Side Profile',
+  model: 'On-Ear / Model',
+  packaging: 'Packaging',
+  scale: 'Scale Reference',
+};
+
+export interface ProductImageMeta {
+  url: string;
+  type: ProductImageType;
+  alt?: string;
+}
+
 export interface Product {
   id: string;
   name: string;
@@ -28,10 +63,26 @@ export interface Product {
   tag?: string;
   image: string;
   galleryImages?: string[];
+  imageMeta?: ProductImageMeta[];
+  imageAlt?: string;
   shortNote: string;
   description: string;
   careNote: string;
   finishes: ProductFinish[];
+  // Extended merchandising & specification fields (all optional; never invented)
+  baseMetal?: string;
+  finishType?: string;
+  stoneType?: string;
+  color?: string;
+  widthMm?: number;
+  closureType?: string;
+  countryOfOrigin?: string;
+  designInspiration?: string;
+  stylingNotes?: string;
+  occasions?: string;
+  featured?: boolean;
+  seoTitle?: string;
+  seoDescription?: string;
   // Virtual Jewellery Studio fields (optional; strictly disabled when assets absent)
   sku?: string;
   tryOnEnabled?: boolean;
@@ -503,7 +554,7 @@ export interface StoreSettings {
   updatedAt?: Timestamp | null;
 }
 
-export type PolicyTab = 'shipping' | 'returns' | 'privacy' | 'terms' | 'care';
+export type PolicyTab = 'shipping' | 'returns' | 'care' | 'faqs' | 'privacy' | 'terms';
 
 export const INDIAN_STATES = [
   'Andhra Pradesh',
@@ -717,6 +768,118 @@ export function getProductGallery(product: Product): string[] {
     list.push(src);
   }
   return list;
+}
+
+export function getProductGalleryMeta(product: Product): ProductImageMeta[] {
+  const metaMap = new Map<string, ProductImageMeta>();
+  if (Array.isArray(product.imageMeta)) {
+    for (const item of product.imageMeta) {
+      if (item?.url && !metaMap.has(item.url)) {
+        metaMap.set(item.url, item);
+      }
+    }
+  }
+  const urls = getProductGallery(product);
+  return urls.map((url, idx) => {
+    const existing = metaMap.get(url);
+    if (existing) {
+      return {
+        url,
+        type: existing.type,
+        alt: existing.alt || (idx === 0 ? product.imageAlt : undefined),
+      };
+    }
+    const lower = url.toLowerCase();
+    let inferredType: ProductImageType = 'closeup';
+    if (idx === 0) inferredType = 'main';
+    else if (lower.includes('model_') || lower.includes('onear')) inferredType = 'model';
+    else if (lower.includes('packaging') || lower.includes('box')) inferredType = 'packaging';
+    else if (lower.includes('back')) inferredType = 'back';
+    else if (lower.includes('side')) inferredType = 'side';
+    else if (lower.includes('scale')) inferredType = 'scale';
+    return {
+      url,
+      type: inferredType,
+      alt: idx === 0 ? product.imageAlt : undefined,
+    };
+  });
+}
+
+export interface ProductCompletenessResult {
+  images: boolean;
+  description: boolean;
+  specs: boolean;
+  pricing: boolean;
+  seo: boolean;
+  missingPhotos: ProductImageType[];
+  missingItems: string[];
+  totalScore: number;
+  totalMax: number;
+  percent: number;
+}
+
+export function computeProductCompleteness(product: Product): ProductCompletenessResult {
+  const galleryMeta = getProductGalleryMeta(product);
+  const presentTypes = new Set<ProductImageType>(galleryMeta.map((g) => g.type));
+  const recommendedPhotos: ProductImageType[] = [
+    'main',
+    'closeup',
+    'back',
+    'side',
+    'model',
+    'packaging',
+    'scale',
+  ];
+  const missingPhotos = recommendedPhotos.filter((t) => !presentTypes.has(t));
+  const images =
+    presentTypes.has('main') && presentTypes.has('model') && galleryMeta.length >= 3;
+  const description = Boolean(
+    product.shortNote?.trim().length >= 8 &&
+      product.description?.trim().length >= 40 &&
+      product.careNote?.trim().length >= 10
+  );
+  const specs = Boolean(
+    product.weightGrams > 0 &&
+      product.dropLengthMm > 0 &&
+      product.material?.trim() &&
+      product.sku?.trim() &&
+      (product.closureType?.trim() || product.baseMetal?.trim() || product.stoneType?.trim())
+  );
+  const pricing = Boolean(
+    product.price > 0 && typeof product.stockQty === 'number' && product.stockQty >= 0
+  );
+  const seo = Boolean(
+    product.seoTitle?.trim() && product.seoDescription?.trim() && product.imageAlt?.trim()
+  );
+
+  const missingItems: string[] = [];
+  if (!images) {
+    missingItems.push(
+      missingPhotos.length > 0
+        ? `Photos (${missingPhotos.slice(0, 3).map((t) => IMAGE_TYPE_LABELS[t]).join(', ')}${missingPhotos.length > 3 ? ` +${missingPhotos.length - 3}` : ''})`
+        : 'Gallery images'
+    );
+  }
+  if (!description) missingItems.push('Full copy & care note');
+  if (!specs) missingItems.push('Detailed specs (metal/stone/closure/SKU)');
+  if (!pricing) missingItems.push('Stock & pricing');
+  if (!seo) missingItems.push('SEO title, description & alt text');
+
+  const checks = [images, description, specs, pricing, seo];
+  const totalScore = checks.filter(Boolean).length;
+  const totalMax = checks.length;
+  return {
+    images,
+    description,
+    specs,
+    pricing,
+    seo,
+    missingPhotos,
+    missingItems,
+    totalScore,
+    totalMax,
+    percent: Math.round((totalScore / totalMax) * 100),
+  };
 }
 
 export function getSavingsPercent(product: Product): number {

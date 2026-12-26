@@ -10,14 +10,68 @@ export const LINKEDIN_URL = 'https://www.linkedin.com/company/bawa-and-co/';
 
 export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   merchantName: 'Bawa & Co.',
-  heroKicker: 'Maison Aurelle',
-  heroTitle: 'Heirloom jhumkas, quietly rendered.',
+  heroKicker: 'Bawa & Co. · Maison Aurelle',
+  heroTitle: 'Jewellery that carries a story.',
   heroSubtitle:
-    'Small-batch polki kundan, sculpted temple gold, blush meenakari, and seed pearl drops — composed in our studio for celebrations meant to endure.',
-  announcementText: '',
+    'Discover handcrafted Indian jhumkas inspired by heritage, artistry and modern elegance.',
+  announcementText: 'Complimentary insured Pan-India delivery on orders above ₹1,000',
   paymentLinkUrl: '',
   contactPhone: '+91 7696667410',
 };
+
+export interface CuratedCollectionItem {
+  id: string;
+  title: string;
+  subtitle: string;
+  image: string;
+  filterCategory: ProductCategory;
+  searchKeyword?: string;
+}
+
+export const CURATED_COLLECTIONS: CuratedCollectionItem[] = [
+  {
+    id: 'col-polki',
+    title: 'Polki Kundan',
+    subtitle: 'Bridal heirloom domes & uncut stones',
+    image: '/src/assets/images/jhumka_kundan_bridal_1797991238472.jpg',
+    filterCategory: 'Bridal Kundan',
+  },
+  {
+    id: 'col-temple',
+    title: 'Antique Temple Gold',
+    subtitle: 'Sculpted brass & ghungroo rims',
+    image: '/src/assets/images/jhumka_antique_temple_1797991238783.jpg',
+    filterCategory: 'Antique Gold',
+  },
+  {
+    id: 'col-meenakari',
+    title: 'Rose Meenakari',
+    subtitle: 'Hand-painted Jaipur blush enamel',
+    image: '/src/assets/images/jhumka_meenakari_rose_1797991239186.jpg',
+    filterCategory: 'Meenakari',
+  },
+  {
+    id: 'col-pearls',
+    title: 'Pearl Drops',
+    subtitle: 'Crescent silhouettes & seed pearl fringe',
+    image: '/src/assets/images/jhumka_pearl_chandbali_1797991240683.jpg',
+    filterCategory: 'Pearl Drop',
+  },
+  {
+    id: 'col-everyday',
+    title: 'Everyday Elegance',
+    subtitle: 'Featherlight oxidized & festive pairs',
+    image: '/src/assets/images/jhumka_oxidized_silver_1797991239733.jpg',
+    filterCategory: 'Oxidized Silver',
+  },
+  {
+    id: 'col-signature',
+    title: 'Signature Collection',
+    subtitle: 'House icons crafted in small batches',
+    image: '/src/assets/images/jhumka_emerald_nizam_1797991239436.jpg',
+    filterCategory: 'All',
+  },
+];
 
 export function buildWhatsAppUrl(phone: string, message: string): string {
   const digits = phone.replace(/\D/g, '');

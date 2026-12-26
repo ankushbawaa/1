@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -20,16 +20,20 @@ import {
   Heart,
   Instagram,
   Linkedin,
+  Mail,
   Menu,
   MessageCircle,
   Search,
+  User as UserIcon,
   X,
 } from 'lucide-react';
 import { auth, db, googleProvider } from './lib/firebase';
+import { updatePageSeo, updateProductSeo } from './lib/seo';
 import {
   BOUTIQUE_BG_SRC,
   BOUTIQUE_LOGO_SRC,
   CATEGORIES,
+  CURATED_COLLECTIONS,
   DEFAULT_STORE_SETTINGS,
   EDITORIAL_ATELIER_SRC,
   EDITORIAL_HERO_SRC,
@@ -51,28 +55,51 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { ResilientImage } from './components/ResilientImage';
 import { ProductDetailModal } from './components/ProductDetailModal';
 import { ProductGridCard } from './components/ProductGridCard';
-import { VirtualTryOnStudio } from './components/VirtualTryOnStudio';
 import { CartDrawer } from './components/CartDrawer';
-import { OrderBookingSection } from './components/OrderBookingSection';
-import { BestSellersPage } from './components/BestSellersPage';
-import { SalePage } from './components/SalePage';
-import { TrackOrderPage } from './components/TrackOrderPage';
-import { AboutUsPage } from './components/AboutUsPage';
-import { PoliciesPage } from './components/PoliciesPage';
-import { FeedbackPage } from './components/FeedbackPage';
-import { UnsubscribePage } from './components/UnsubscribePage';
 import { sendWelcomeEmailOnce } from './lib/emailAutomation';
 import { ReviewsSection } from './components/ReviewsSection';
-import { AdminDrawerTab, OrdersAdminDrawer } from './components/OrdersAdminDrawer';
+import type { AdminDrawerTab } from './components/OrdersAdminDrawer';
 import { NavDrawer, NavPageRoute } from './components/NavDrawer';
 import { ScrollReveal } from './components/ScrollReveal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+
+const VirtualTryOnStudio = lazy(() =>
+  import('./components/VirtualTryOnStudio').then((m) => ({ default: m.VirtualTryOnStudio }))
+);
+const OrderBookingSection = lazy(() =>
+  import('./components/OrderBookingSection').then((m) => ({ default: m.OrderBookingSection }))
+);
+const BestSellersPage = lazy(() =>
+  import('./components/BestSellersPage').then((m) => ({ default: m.BestSellersPage }))
+);
+const SalePage = lazy(() =>
+  import('./components/SalePage').then((m) => ({ default: m.SalePage }))
+);
+const TrackOrderPage = lazy(() =>
+  import('./components/TrackOrderPage').then((m) => ({ default: m.TrackOrderPage }))
+);
+const AboutUsPage = lazy(() =>
+  import('./components/AboutUsPage').then((m) => ({ default: m.AboutUsPage }))
+);
+const PoliciesPage = lazy(() =>
+  import('./components/PoliciesPage').then((m) => ({ default: m.PoliciesPage }))
+);
+const FeedbackPage = lazy(() =>
+  import('./components/FeedbackPage').then((m) => ({ default: m.FeedbackPage }))
+);
+const UnsubscribePage = lazy(() =>
+  import('./components/UnsubscribePage').then((m) => ({ default: m.UnsubscribePage }))
+);
+const OrdersAdminDrawer = lazy(() =>
+  import('./components/OrdersAdminDrawer').then((m) => ({ default: m.OrdersAdminDrawer }))
+);
 
 type SortOption = 'featured' | 'price-asc' | 'price-desc' | 'weight-asc' | 'sale-first';
 
 const CART_STORAGE_KEY = 'bawa_cart_v1';
 const WISHLIST_STORAGE_KEY = 'bawa_wishlist_v1';
-const VALID_POLICY_TABS: PolicyTab[] = ['shipping', 'returns', 'care', 'privacy', 'terms'];
+const RECENT_STORAGE_KEY = 'bawa_recent_v1';
+const VALID_POLICY_TABS: PolicyTab[] = ['shipping', 'returns', 'care', 'faqs', 'privacy', 'terms'];
 
 function loadStoredJson<T>(key: string, fallback: T): T {
   if (typeof window === 'undefined') return fallback;
@@ -150,6 +177,10 @@ function Storefront() {
   const [wishlistIds, setWishlistIds] = useState<string[]>(() =>
     loadStoredJson<string[]>(WISHLIST_STORAGE_KEY, [])
   );
+  const [recentlyViewedIds, setRecentlyViewedIds] = useState<string[]>(() =>
+    loadStoredJson<string[]>(RECENT_STORAGE_KEY, [])
+  );
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [wishlistOpen, setWishlistOpen] = useState(false);
   const [bagOpen, setBagOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -167,8 +198,9 @@ function Storefront() {
   );
   const [scrollProgress, setScrollProgress] = useState(0);
 
-  // Footer newsletter state
+  // Footer newsletter state (with explicit consent)
   const [newsletterEmail, setNewsletterEmail] = useState('');
+  const [newsletterConsent, setNewsletterConsent] = useState(false);
   const [newsletterStatus, setNewsletterStatus] = useState<'idle' | 'saving' | 'ok' | 'err'>('idle');
   const [newsletterMsg, setNewsletterMsg] = useState('');
 
@@ -187,6 +219,90 @@ function Storefront() {
       // Ignore storage quota errors
     }
   }, [wishlistIds]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(recentlyViewedIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [recentlyViewedIds]);
+
+  useEffect(() => {
+    if (selectedProduct) {
+      setRecentlyViewedIds((prev) =>
+        [selectedProduct.id, ...prev.filter((id) => id !== selectedProduct.id)].slice(0, 8)
+      );
+      updateProductSeo(selectedProduct);
+      return;
+    }
+    const pageMeta: Record<NavPageRoute, { title: string; description: string; path: string; breadcrumb?: string }> = {
+      home: {
+        title: 'Bawa & Co. — Maison Aurelle | Handcrafted Indian Jhumkas',
+        description:
+          'Discover handcrafted Indian jhumkas inspired by heritage, artistry and modern elegance. Polki kundan, antique temple gold, rose meenakari & pearl drops.',
+        path: '',
+      },
+      bestsellers: {
+        title: 'Signature Best Sellers | Bawa & Co. — Maison Aurelle',
+        description:
+          'Explore signature handcrafted Indian jhumkas loved for weddings, festivities, and heirloom gifting.',
+        path: '#bestsellers',
+        breadcrumb: 'Best Sellers',
+      },
+      sale: {
+        title: 'The Sale & Value Edit | Bawa & Co. — Maison Aurelle',
+        description:
+          'Limited-run finishes and direct atelier savings on handcrafted Indian jhumkas.',
+        path: '#sale',
+        breadcrumb: 'Sale Edit',
+      },
+      about: {
+        title: 'Our Story & Craft | Bawa & Co. — Maison Aurelle',
+        description:
+          'Learn about the Bawa & Co. — Maison Aurelle studio, small-batch craftsmanship, and client care.',
+        path: '#about',
+        breadcrumb: 'About Us',
+      },
+      'track-order': {
+        title: 'Track Your Order | Bawa & Co. — Maison Aurelle',
+        description: 'Follow your Bawa & Co. order status by Order ID or courier AWB number.',
+        path: '#track-order',
+        breadcrumb: 'Track Order',
+      },
+      order: {
+        title: 'Checkout & Order Booking | Bawa & Co. — Maison Aurelle',
+        description: 'Complete your Bawa & Co. jhumka order with Razorpay or Cash on Delivery.',
+        path: '#order',
+        breadcrumb: 'Checkout',
+      },
+      policies: {
+        title: 'Client Care, FAQs & Policies | Bawa & Co. — Maison Aurelle',
+        description: 'Shipping, returns, jewellery care, FAQs, privacy policy, and terms for Bawa & Co.',
+        path: `#policies/${policyTab}`,
+        breadcrumb: 'Policies & FAQs',
+      },
+      feedback: {
+        title: 'Share Your Experience | Bawa & Co. — Maison Aurelle',
+        description: 'Share post-delivery feedback with Bawa & Co.',
+        path: '#feedback',
+        breadcrumb: 'Feedback',
+      },
+      unsubscribe: {
+        title: 'Communication Preferences | Bawa & Co. — Maison Aurelle',
+        description: 'Manage your promotional communication preferences with Bawa & Co.',
+        path: '#unsubscribe',
+        breadcrumb: 'Preferences',
+      },
+    };
+    const meta = pageMeta[activePage];
+    updatePageSeo({
+      title: meta.title,
+      description: meta.description,
+      path: meta.path,
+      breadcrumbName: meta.breadcrumb,
+    });
+  }, [activePage, policyTab, selectedProduct]);
 
   useEffect(() => {
     const syncFromHash = () => {
@@ -279,7 +395,10 @@ function Storefront() {
             heroKicker: data.heroKicker ?? DEFAULT_STORE_SETTINGS.heroKicker,
             heroTitle: data.heroTitle || DEFAULT_STORE_SETTINGS.heroTitle,
             heroSubtitle: data.heroSubtitle ?? DEFAULT_STORE_SETTINGS.heroSubtitle,
-            announcementText: data.announcementText ?? '',
+            announcementText:
+              data.announcementText !== undefined && data.announcementText !== ''
+                ? data.announcementText
+                : DEFAULT_STORE_SETTINGS.announcementText,
             paymentLinkUrl: data.paymentLinkUrl || '',
             contactPhone: data.contactPhone || DEFAULT_STORE_SETTINGS.contactPhone,
           });
@@ -322,10 +441,37 @@ function Storefront() {
             galleryImages: Array.isArray(data.galleryImages)
               ? data.galleryImages
               : undefined,
+            imageMeta: Array.isArray(data.imageMeta) ? data.imageMeta : undefined,
+            imageAlt: typeof data.imageAlt === 'string' && data.imageAlt ? data.imageAlt : undefined,
             shortNote: data.shortNote,
             description: data.description,
             careNote: data.careNote,
             finishes: data.finishes,
+            baseMetal: typeof data.baseMetal === 'string' && data.baseMetal ? data.baseMetal : undefined,
+            finishType: typeof data.finishType === 'string' && data.finishType ? data.finishType : undefined,
+            stoneType: typeof data.stoneType === 'string' && data.stoneType ? data.stoneType : undefined,
+            color: typeof data.color === 'string' && data.color ? data.color : undefined,
+            widthMm: typeof data.widthMm === 'number' && data.widthMm > 0 ? data.widthMm : undefined,
+            closureType: typeof data.closureType === 'string' && data.closureType ? data.closureType : undefined,
+            countryOfOrigin:
+              typeof data.countryOfOrigin === 'string' && data.countryOfOrigin
+                ? data.countryOfOrigin
+                : undefined,
+            designInspiration:
+              typeof data.designInspiration === 'string' && data.designInspiration
+                ? data.designInspiration
+                : undefined,
+            stylingNotes:
+              typeof data.stylingNotes === 'string' && data.stylingNotes
+                ? data.stylingNotes
+                : undefined,
+            occasions: typeof data.occasions === 'string' && data.occasions ? data.occasions : undefined,
+            featured: typeof data.featured === 'boolean' ? data.featured : undefined,
+            seoTitle: typeof data.seoTitle === 'string' && data.seoTitle ? data.seoTitle : undefined,
+            seoDescription:
+              typeof data.seoDescription === 'string' && data.seoDescription
+                ? data.seoDescription
+                : undefined,
             sku: typeof data.sku === 'string' && data.sku ? data.sku : undefined,
             tryOnEnabled:
               typeof data.tryOnEnabled === 'boolean' ? data.tryOnEnabled : undefined,
@@ -496,17 +642,25 @@ function Storefront() {
       setNewsletterMsg('Enter a valid email address.');
       return;
     }
+    if (!newsletterConsent) {
+      setNewsletterStatus('err');
+      setNewsletterMsg('Please tick the box to confirm promotional email consent.');
+      return;
+    }
     const subId = `sub_${clean.replace(/[^a-z0-9]/g, '_').slice(0, 100)}`;
     setNewsletterStatus('saving');
     setNewsletterMsg('');
     try {
       await setDoc(doc(db, 'newsletterSubscribers', subId), {
         email: clean,
+        consent: true,
+        consentAtIso: new Date().toISOString(),
         createdAt: serverTimestamp(),
       });
       setNewsletterStatus('ok');
       setNewsletterEmail('');
-      setNewsletterMsg('Welcome to Bawa & Co. private previews.');
+      setNewsletterConsent(false);
+      setNewsletterMsg('Thank you for joining Bawa & Co. private previews.');
     } catch {
       setNewsletterStatus('err');
       setNewsletterMsg('Could not subscribe right now. Please try again.');
@@ -578,11 +732,16 @@ function Storefront() {
   };
 
   const handleUpdateQty = (productId: string, finish: string, delta: number) => {
+    const product = products.find((p) => p.id === productId);
+    const maxAllowed =
+      product && typeof product.stockQty === 'number'
+        ? Math.max(1, Math.min(10, product.stockQty))
+        : 10;
     setCartItems((prev) =>
       prev
         .map((item) =>
           item.productId === productId && item.finish === finish
-            ? { ...item, quantity: item.quantity + delta }
+            ? { ...item, quantity: Math.min(maxAllowed, item.quantity + delta) }
             : item
         )
         .filter((item) => item.quantity > 0)
@@ -595,6 +754,21 @@ function Storefront() {
         (item) => !(item.productId === productId && item.finish === finish)
       )
     );
+  };
+
+  const handleSaveForLater = (item: CartItem) => {
+    setWishlistIds((prev) =>
+      prev.includes(item.productId) ? prev : [item.productId, ...prev]
+    );
+    handleRemoveItem(item.productId, item.finish);
+    showToast(`Saved ${item.productName} to wishlist`);
+  };
+
+  const focusCollectionSearch = () => {
+    navigateToSection('collection');
+    window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 350);
   };
 
   const navigateToSection = (id: string) => {
@@ -646,59 +820,98 @@ function Storefront() {
       )}
 
       {/* Three-Zone Editorial Top Bar */}
-      <header className="sticky top-0 z-40 h-16 bg-[#F8F6F1]/95 backdrop-blur-sm border-b border-[#DDD8CF]">
-        <div className="max-w-7xl mx-auto h-full px-5 sm:px-8 lg:px-12 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-40 h-16 bg-[#F8F6F1]/96 backdrop-blur-sm border-b border-[#DDD8CF]">
+        <div className="max-w-7xl mx-auto h-full px-4 sm:px-8 lg:px-12 flex items-center justify-between gap-4 sm:gap-8">
           <button
             type="button"
             onClick={() => navigateToPage('home')}
-            className="font-serif text-[23px] tracking-[0.05em] text-[#141311] whitespace-nowrap shrink-0"
+            className="flex flex-col items-start shrink-0 leading-none"
           >
-            Bawa &amp; Co.
+            <span className="font-serif text-[21px] sm:text-[23px] tracking-[0.05em] text-[#141311] whitespace-nowrap">
+              Bawa &amp; Co.
+            </span>
+            <span className="text-[9px] uppercase tracking-[0.22em] text-[#8A6D3B] mt-0.5 hidden sm:block">
+              Maison Aurelle
+            </span>
           </button>
 
           <nav
             aria-label="Primary navigation"
-            className="hidden md:flex items-center gap-7 lg:gap-8 text-[13px] tracking-[0.04em] text-[#5A554E]"
+            className="hidden lg:flex items-center gap-8 font-serif text-[14.5px] tracking-[0.01em] text-[#3F3B36]"
           >
-            {(
-              [
-                { id: 'home', label: 'Home' },
-                { id: 'bestsellers', label: 'Best Sellers' },
-                { id: 'sale', label: 'Sale' },
-                { id: 'track-order', label: 'Track Order' },
-                { id: 'about', label: 'About Us' },
-              ] as { id: NavPageRoute; label: string }[]
-            ).map((item) => {
-              const isActive = activePage === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateToPage(item.id)}
-                  className={`py-1 border-b transition-colors whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? 'text-[#141311] font-medium border-[#8A6D3B]'
-                      : 'border-transparent hover:text-[#141311] hover:border-[#DDD8CF]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+            <button
+              type="button"
+              onClick={() => navigateToPage('home')}
+              className={`py-1 border-b transition-colors whitespace-nowrap shrink-0 ${
+                activePage === 'home'
+                  ? 'text-[#141311] font-medium border-[#8A6D3B]'
+                  : 'border-transparent hover:text-[#141311] hover:border-[#DDD8CF]'
+              }`}
+            >
+              Home
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('collection')}
+              className="py-1 border-b border-transparent hover:text-[#141311] hover:border-[#DDD8CF] transition-colors whitespace-nowrap shrink-0"
+            >
+              Shop
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('collections')}
+              className="py-1 border-b border-transparent hover:text-[#141311] hover:border-[#DDD8CF] transition-colors whitespace-nowrap shrink-0"
+            >
+              Collections
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToPage('about')}
+              className={`py-1 border-b transition-colors whitespace-nowrap shrink-0 ${
+                activePage === 'about'
+                  ? 'text-[#141311] font-medium border-[#8A6D3B]'
+                  : 'border-transparent hover:text-[#141311] hover:border-[#DDD8CF]'
+              }`}
+            >
+              About Us
+            </button>
+            <button
+              type="button"
+              onClick={() => navigateToSection('footer-contact')}
+              className="py-1 border-b border-transparent hover:text-[#141311] hover:border-[#DDD8CF] transition-colors whitespace-nowrap shrink-0"
+            >
+              Contact
+            </button>
           </nav>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            <button
+              type="button"
+              aria-label="Search collection"
+              onClick={focusCollectionSearch}
+              className="hidden sm:flex w-10 h-10 items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
+            >
+              <Search className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              aria-label="Account and orders"
+              onClick={() => openOrdersPanel('orders')}
+              className="hidden sm:flex w-10 h-10 items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
+            >
+              <UserIcon className="w-4 h-4" />
+            </button>
             <button
               type="button"
               aria-label={`Saved wishlist (${wishlistIds.length})`}
               onClick={() => setWishlistOpen(true)}
-              className="relative w-10 h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
+              className="relative w-11 h-11 sm:w-10 sm:h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
             >
               <Heart
-                className={`w-4 h-4 ${wishlistIds.length > 0 ? 'fill-[#8A6D3B] text-[#8A6D3B]' : ''}`}
+                className={`w-4 h-4 ${wishlistIds.length > 0 ? 'fill-[#5C1D24] text-[#5C1D24]' : ''}`}
               />
               {wishlistIds.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-[#141311] text-[#F8F6F1] text-[10px] leading-4 text-center tabular-nums">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-[#5C1D24] text-[#F8F6F1] text-[10px] leading-4 text-center tabular-nums">
                   {wishlistIds.length}
                 </span>
               )}
@@ -706,7 +919,7 @@ function Storefront() {
             <button
               type="button"
               onClick={() => setBagOpen(true)}
-              className="px-4 py-2 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.05em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap shrink-0 tabular-nums"
+              className="min-h-[44px] sm:min-h-[40px] px-3.5 sm:px-4 py-2 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.05em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap shrink-0 tabular-nums"
             >
               Bag ({bagCount})
             </button>
@@ -714,7 +927,7 @@ function Storefront() {
               type="button"
               aria-label="Open store navigation menu"
               onClick={() => setMenuOpen(true)}
-              className="w-10 h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
+              className="w-11 h-11 sm:w-10 sm:h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
             >
               <Menu className="w-4 h-4" />
             </button>
@@ -730,6 +943,13 @@ function Storefront() {
       </header>
 
       <main id="top" className="flex-1">
+        <Suspense
+          fallback={
+            <div className="min-h-[50vh] flex items-center justify-center text-xs tracking-[0.12em] uppercase text-[#5A554E]">
+              Loading Maison Aurelle…
+            </div>
+          }
+        >
         {activePage === 'order' ? (
           <OrderBookingSection
             user={user}
@@ -799,16 +1019,16 @@ function Storefront() {
           <>
             {/* 1. Asymmetric High-Jewellery Editorial Hero */}
             <section className="grid grid-cols-1 lg:grid-cols-12 border-b border-[#DDD8CF] bg-[#F8F6F1]">
-              <div className="lg:col-span-6 flex items-center px-6 sm:px-10 lg:px-16 xl:px-24 py-16 sm:py-20 lg:py-24 order-2 lg:order-1">
+              <div className="lg:col-span-6 flex items-center px-6 sm:px-10 lg:px-16 xl:px-24 py-14 sm:py-20 lg:py-24 order-2 lg:order-1">
                 <div className="max-w-lg hero-enter-left">
                   {storeSettings.heroKicker && (
-                    <p className="text-xs tracking-[0.14em] text-[#8A6D3B] mb-5">
+                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B] mb-5">
                       {storeSettings.heroKicker}
                     </p>
                   )}
                   <h1
                     className="font-serif font-normal text-[#141311] leading-[1.06] tracking-[-0.015em] mb-6"
-                    style={{ fontSize: 'clamp(2.5rem, 4.4vw, 4.25rem)' }}
+                    style={{ fontSize: 'clamp(2.4rem, 4.4vw, 4.25rem)' }}
                   >
                     {storeSettings.heroTitle}
                   </h1>
@@ -818,16 +1038,16 @@ function Storefront() {
                   <div className="flex flex-wrap items-center gap-6">
                     <a
                       href="#collection"
-                      className="px-7 py-3.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap"
+                      className="min-h-[46px] inline-flex items-center px-7 py-3 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.1em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap"
                     >
-                      Explore Collection
+                      Shop Collection
                     </a>
                     <button
                       type="button"
-                      onClick={openOrderPage}
-                      className="inline-flex items-center gap-2 text-xs tracking-[0.06em] font-medium text-[#141311] border-b border-[#141311] pb-1 hover:text-[#8A6D3B] hover:border-[#8A6D3B] transition-colors whitespace-nowrap"
+                      onClick={() => navigateToPage('bestsellers')}
+                      className="inline-flex items-center gap-2 text-xs uppercase tracking-[0.08em] font-medium text-[#141311] border-b border-[#141311] pb-1 hover:text-[#5C1D24] hover:border-[#5C1D24] transition-colors whitespace-nowrap"
                     >
-                      Book an Order
+                      Explore Signature Pieces
                       <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
                   </div>
@@ -837,10 +1057,13 @@ function Storefront() {
                 </div>
               </div>
 
-              <div className="lg:col-span-6 aspect-[4/3] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[640px] bg-[#EFEDE7] overflow-hidden order-1 lg:order-2 hero-enter-right">
+              <div className="lg:col-span-6 aspect-[4/3] sm:aspect-[16/10] lg:aspect-auto lg:min-h-[620px] bg-[#EFEDE7] overflow-hidden order-1 lg:order-2 hero-enter-right">
                 <ResilientImage
                   src={EDITORIAL_HERO_SRC}
                   alt="Handcrafted antique gold polki kundan jhumka earrings on pale travertine marble"
+                  loading="eager"
+                  decoding="async"
+                  fetchPriority="high"
                   fallbackLabel="Bawa & Co. Maison Aurelle"
                   className="w-full h-full object-cover object-center"
                 />
@@ -868,6 +1091,62 @@ function Storefront() {
                     </div>
                   </ScrollReveal>
                 ))}
+              </div>
+            </section>
+
+            {/* 2b. Shop by Collection Editorial Showcase */}
+            <section
+              id="collections"
+              aria-label="Shop by collection"
+              className="scroll-mt-16 border-b border-[#DDD8CF] bg-[#F8F6F1] py-16 lg:py-24 px-6 sm:px-8 lg:px-12"
+            >
+              <div className="max-w-7xl mx-auto">
+                <ScrollReveal direction="left" className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-10">
+                  <div>
+                    <p className="text-[11px] uppercase tracking-[0.18em] text-[#8A6D3B] mb-2">
+                      Explore by Aesthetic
+                    </p>
+                    <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-tight">
+                      Shop by Collection
+                    </h2>
+                  </div>
+                  <p className="text-xs text-[#5A554E] max-w-xs leading-relaxed">
+                    Choose a signature craft family to filter the Bawa &amp; Co. jhumka catalogue below.
+                  </p>
+                </ScrollReveal>
+
+                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 lg:gap-5">
+                  {CURATED_COLLECTIONS.map((col, idx) => (
+                    <ScrollReveal key={col.id} direction="up" delayMs={idx * 45}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCategory(col.filterCategory);
+                          setSearchQuery(col.searchKeyword || '');
+                          navigateToSection('collection');
+                        }}
+                        className="group block w-full text-left"
+                      >
+                        <div className="aspect-[4/5] bg-[#EFEDE7] overflow-hidden border border-[#DDD8CF] mb-2.5">
+                          <ResilientImage
+                            src={col.image}
+                            alt={`${col.title} collection`}
+                            loading="lazy"
+                            decoding="async"
+                            fallbackLabel={col.title}
+                            className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.05]"
+                          />
+                        </div>
+                        <p className="font-serif text-base text-[#141311] leading-snug group-hover:text-[#5C1D24] transition-colors">
+                          {col.title}
+                        </p>
+                        <p className="text-[11px] text-[#5A554E] mt-0.5 line-clamp-1">
+                          {col.subtitle}
+                        </p>
+                      </button>
+                    </ScrollReveal>
+                  ))}
+                </div>
               </div>
             </section>
 
@@ -1006,6 +1285,7 @@ function Storefront() {
                         aria-hidden="true"
                       />
                       <input
+                        ref={searchInputRef}
                         type="search"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
@@ -1237,10 +1517,14 @@ function Storefront() {
             />
           </>
         )}
+        </Suspense>
       </main>
 
       {/* Structured Luxury Maison Footer */}
-      <footer className="bg-[#141311] text-[#C8C3B8] border-t border-white/10 px-6 sm:px-8 lg:px-12 py-14">
+      <footer
+        id="footer-contact"
+        className="scroll-mt-16 bg-[#141311] text-[#C8C3B8] border-t border-white/10 px-6 sm:px-8 lg:px-12 py-14"
+      >
         <div className="max-w-7xl mx-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-10 pb-12 border-b border-white/10">
           <div className="space-y-4 lg:col-span-2">
             <div className="flex items-center gap-3">
@@ -1263,7 +1547,7 @@ function Storefront() {
             <p className="text-xs leading-relaxed text-[#A89E8E] max-w-xs">
               Handcrafted Indian jhumkas in polki kundan, temple gold, meenakari, and pearl drops.
             </p>
-            <form onSubmit={(e) => void handleNewsletterSubmit(e)} className="pt-2 max-w-xs space-y-2">
+            <form onSubmit={(e) => void handleNewsletterSubmit(e)} className="pt-2 max-w-xs space-y-2.5">
               <label htmlFor="footer-newsletter" className="block text-[11px] tracking-[0.1em] text-[#F8F6F1]">
                 Private Previews &amp; Restocks
               </label>
@@ -1285,6 +1569,17 @@ function Storefront() {
                   {newsletterStatus === 'saving' ? '…' : 'Join'}
                 </button>
               </div>
+              <label className="flex items-start gap-2 text-[11px] text-[#A89E8E] leading-snug cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={newsletterConsent}
+                  onChange={(e) => setNewsletterConsent(e.target.checked)}
+                  className="mt-0.5 accent-[#8A6D3B]"
+                />
+                <span>
+                  I agree to receive occasional Bawa &amp; Co. collection previews and restock updates. Unsubscribe anytime.
+                </span>
+              </label>
               {newsletterMsg && (
                 <p
                   className={`text-[11px] ${
@@ -1375,6 +1670,13 @@ function Storefront() {
               </button>
               <button
                 type="button"
+                onClick={() => openPolicyTab('faqs')}
+                className="hover:text-white transition-colors"
+              >
+                FAQs
+              </button>
+              <button
+                type="button"
                 onClick={() => openPolicyTab('privacy')}
                 className="hover:text-white transition-colors"
               >
@@ -1400,6 +1702,13 @@ function Storefront() {
                 className="hover:text-white transition-colors tabular-nums"
               >
                 {storeSettings.contactPhone}
+              </a>
+              <a
+                href="mailto:care@bawa.co"
+                className="inline-flex items-center gap-1.5 hover:text-white transition-colors"
+              >
+                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                care@bawa.co
               </a>
               <a
                 href={buildWhatsAppUrl(
@@ -1521,9 +1830,15 @@ function Storefront() {
 
       <ProductDetailModal
         product={selectedProduct}
+        allProducts={products}
+        recentlyViewedIds={recentlyViewedIds}
         contactPhone={storeSettings.contactPhone}
         wishlisted={selectedProduct ? wishlistIds.includes(selectedProduct.id) : false}
         onToggleWishlist={toggleWishlist}
+        onSelectProduct={(next) => {
+          setSelectedProduct(next);
+          window.history.replaceState(null, '', `#product/${encodeURIComponent(next.id)}`);
+        }}
         onClose={() => {
           setSelectedProduct(null);
           if (window.location.hash.toLowerCase().startsWith('#product/')) {
@@ -1535,16 +1850,20 @@ function Storefront() {
         onTryLive={(p) => setTryOnProduct(p)}
       />
 
-      <VirtualTryOnStudio
-        open={Boolean(tryOnProduct)}
-        initialProduct={tryOnProduct}
-        products={products}
-        wishlistedIds={wishlistIds}
-        onClose={() => setTryOnProduct(null)}
-        onToggleWishlist={toggleWishlist}
-        onAddToBag={handleAddToBag}
-        onViewDetails={(p) => setSelectedProduct(p)}
-      />
+      {tryOnProduct && (
+        <Suspense fallback={null}>
+          <VirtualTryOnStudio
+            open={Boolean(tryOnProduct)}
+            initialProduct={tryOnProduct}
+            products={products}
+            wishlistedIds={wishlistIds}
+            onClose={() => setTryOnProduct(null)}
+            onToggleWishlist={toggleWishlist}
+            onAddToBag={handleAddToBag}
+            onViewDetails={(p) => setSelectedProduct(p)}
+          />
+        </Suspense>
+      )}
 
       {/* Saved Wishlist Slide-Over Drawer */}
       {wishlistOpen && (
@@ -1643,9 +1962,11 @@ function Storefront() {
       <CartDrawer
         open={bagOpen}
         items={cartItems}
+        products={products}
         onClose={() => setBagOpen(false)}
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
+        onSaveForLater={handleSaveForLater}
         onProceedToBooking={openOrderPage}
       />
 
@@ -1666,23 +1987,31 @@ function Storefront() {
         onSignOut={() => void handleSignOut()}
       />
 
-      <OrdersAdminDrawer
-        open={ordersOpen}
-        initialTab={ordersTab}
-        user={user}
-        storeSettings={storeSettings}
-        razorpayConfigured={razorpayConfigured}
-        products={products}
-        hasCloudProducts={hasCloudProducts}
-        onClose={() => setOrdersOpen(false)}
-        onSignIn={() => void handleSignIn()}
-        onSignOut={() => void handleSignOut()}
-        onSettingsUpdated={(updated) => setStoreSettings(updated)}
-        onProductsChanged={(next) => {
-          setProducts(next);
-          setHasCloudProducts(next.length > 0);
-        }}
-      />
+      {ordersOpen && (
+        <Suspense fallback={null}>
+          <OrdersAdminDrawer
+            open={ordersOpen}
+            initialTab={ordersTab}
+            user={user}
+            storeSettings={storeSettings}
+            razorpayConfigured={razorpayConfigured}
+            products={products}
+            hasCloudProducts={hasCloudProducts}
+            onClose={() => setOrdersOpen(false)}
+            onSignIn={() => void handleSignIn()}
+            onSignOut={() => void handleSignOut()}
+            onSettingsUpdated={(updated) => setStoreSettings(updated)}
+            onProductsChanged={(next) => {
+              setProducts(next);
+              setHasCloudProducts(next.length > 0);
+            }}
+            onPreviewProduct={(p) => {
+              setOrdersOpen(false);
+              setSelectedProduct(p);
+            }}
+          />
+        </Suspense>
+      )}
 
       <OfflineIndicator />
     </div>
