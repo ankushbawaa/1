@@ -886,7 +886,7 @@ export function ReviewsSection({
               <span className="font-semibold uppercase tracking-[0.08em] text-[#8A6D3B]">
                 {isShowingDevPreview
                   ? 'Development Preview Mode — Sample Content Only:'
-                  : 'AI-Generated Sample Reviews — Illustrative Preview:'}
+                  : 'What do our Users Say?:'}
               </span>{' '}
               Displaying illustrative Indian English &amp; Hinglish sample reviews while genuine customer reviews are collected. These are not real customer orders or verified purchases and are never stored in the database.
             </div>
