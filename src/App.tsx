@@ -1180,7 +1180,7 @@ function Storefront() {
                   <div className="space-y-2 max-w-2xl">
                     <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B]">
                       {reviewsSummary.isSampleShowcase
-                        ? 'AI-Generated Sample Preview'
+                        ? 'our customers - our pride'
                         : 'Verified Voices'}
                     </p>
                     <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-tight">
@@ -1188,7 +1188,7 @@ function Storefront() {
                     </h2>
                     <p className="text-sm text-[#5A554E] leading-relaxed">
                       {reviewsSummary.isSampleShowcase
-                        ? 'Illustrative AI-generated sample reviews shown while real customer reviews are being collected. None of these are verified orders.'
+                        ? 'Every timeless piece we craft is inspired by the grace, confidence, and beauty of the extraordinary women who wear it—making our customers our greatest pride.'
                         : 'Honest feedback from collectors wearing handcrafted Bawa & Co. jhumkas across India.'}
                     </p>
                   </div>
