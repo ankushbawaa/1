@@ -237,8 +237,10 @@ function Storefront() {
     averageRating: 0,
     verifiedCount: 0,
     highlights: [],
+    allReviews: [],
     loading: true,
   });
+  const [showAllReviews, setShowAllReviews] = useState(false);
 
   // Footer newsletter state (with explicit consent)
   const [newsletterEmail, setNewsletterEmail] = useState('');
@@ -1173,8 +1175,11 @@ function Storefront() {
               onNavigatePage={(p: string) => navigateToPage(p as NavPageRoute)}
             />
 
-            {/* Front-Page Customer Reviews Highlight Strip */}
-            <section className="bg-[#FFFFFF] border-b border-[#DDD8CF] px-6 sm:px-8 lg:px-12 py-12 lg:py-16">
+            {/* Front-Page Customer Reviews & Ratings Showcase */}
+            <section
+              id="reviews"
+              className="scroll-mt-16 bg-[#FFFFFF] border-b border-[#DDD8CF] px-6 sm:px-8 lg:px-12 py-12 lg:py-16"
+            >
               <div className="max-w-7xl mx-auto">
                 <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-[#DDD8CF]">
                   <div className="space-y-2 max-w-2xl">
@@ -1223,94 +1228,107 @@ function Storefront() {
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => navigateToSection('reviews')}
-                      className="min-h-[42px] px-5 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#8A6D3B] transition-colors whitespace-nowrap"
-                    >
-                      Read All Reviews
-                    </button>
+                    {(reviewsSummary.allReviews.length > 3 || showAllReviews) && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllReviews((prev) => !prev)}
+                        className="min-h-[44px] px-5 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#8A6D3B] transition-colors whitespace-nowrap"
+                      >
+                        {showAllReviews ? 'Show Less Reviews' : 'Read All Reviews'}
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => navigateToSection('write-review')}
-                      className="min-h-[42px] px-5 py-2.5 border border-[#141311] text-[#141311] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#F8F6F1] transition-colors whitespace-nowrap"
+                      className="min-h-[44px] px-5 py-2.5 border border-[#141311] text-[#141311] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#F8F6F1] transition-colors whitespace-nowrap"
                     >
                       Write a Review
                     </button>
                   </div>
                 </div>
 
-                {reviewsSummary.highlights.length > 0 ? (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-8">
-                    {reviewsSummary.highlights.map((item) => (
-                      <article
-                        key={`home-rev-${item.id}`}
-                        className="bg-[#F8F6F1] border border-[#DDD8CF] p-6 flex flex-col justify-between gap-4"
-                      >
-                        <div className="space-y-3">
-                          <div className="flex items-center justify-between gap-2">
-                            <div
-                              className="flex items-center gap-0.5"
-                              aria-label={`${item.rating} out of 5 stars`}
-                            >
-                              {[1, 2, 3, 4, 5].map((n) => (
-                                <Star
-                                  key={n}
-                                  className={`w-3.5 h-3.5 ${
-                                    n <= Math.round(item.rating)
-                                      ? 'fill-[#D4AF37] text-[#D4AF37]'
-                                      : 'text-[#DDD8CF]'
-                                  }`}
-                                />
-                              ))}
+                {(() => {
+                  const visibleFrontReviews =
+                    showAllReviews && reviewsSummary.allReviews.length > 0
+                      ? reviewsSummary.allReviews
+                      : reviewsSummary.highlights;
+
+                  return visibleFrontReviews.length > 0 ? (
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-8">
+                      {visibleFrontReviews.map((item) => (
+                        <article
+                          key={`home-rev-${item.id}`}
+                          className="bg-[#F8F6F1] border border-[#DDD8CF] p-6 flex flex-col justify-between gap-4"
+                        >
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-2">
+                              <div
+                                className="flex items-center gap-0.5"
+                                aria-label={`${item.rating} out of 5 stars`}
+                              >
+                                {[1, 2, 3, 4, 5].map((n) => (
+                                  <Star
+                                    key={n}
+                                    className={`w-3.5 h-3.5 ${
+                                      n <= Math.round(item.rating)
+                                        ? 'fill-[#D4AF37] text-[#D4AF37]'
+                                        : 'text-[#DDD8CF]'
+                                    }`}
+                                  />
+                                ))}
+                              </div>
+                              {item.verifiedBuyer ? (
+                                <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.08em] text-[#2B5D3A] font-medium">
+                                  <BadgeCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                                  Verified
+                                </span>
+                              ) : item.isSamplePreview ? (
+                                <span className="text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 border border-[#D4AF37] bg-[#FDF8EC] text-[#8A6D3B] font-medium">
+                                  user stories
+                                </span>
+                              ) : null}
                             </div>
-                            {item.verifiedBuyer ? (
-                              <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.08em] text-[#2B5D3A] font-medium">
-                                <BadgeCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                                Verified
-                              </span>
-                            ) : item.isSamplePreview ? (
-                              <span className="text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 border border-[#D4AF37] bg-[#FDF8EC] text-[#8A6D3B] font-medium">
-                               user stories
-                              </span>
-                            ) : null}
+                            {item.title && (
+                              <h3 className="font-serif text-lg text-[#141311] leading-snug">
+                                {item.title}
+                              </h3>
+                            )}
+                            <p
+                              className={`text-xs sm:text-sm text-[#5A554E] leading-relaxed ${
+                                showAllReviews ? '' : 'line-clamp-4'
+                              }`}
+                            >
+                              “{item.comment}”
+                            </p>
                           </div>
-                          {item.title && (
-                            <h3 className="font-serif text-lg text-[#141311] leading-snug">
-                              {item.title}
-                            </h3>
-                          )}
-                          <p className="text-xs sm:text-sm text-[#5A554E] leading-relaxed line-clamp-4">
-                            “{item.comment}”
-                          </p>
-                        </div>
-                        <div className="pt-3 border-t border-[#DDD8CF] text-[11px] text-[#5A554E] flex items-center justify-between gap-2">
-                          <span className="font-medium text-[#141311] truncate">
-                            {item.authorName}
-                            {item.city ? ` · ${item.city}` : ''}
-                          </span>
-                          <span className="truncate max-w-[140px]">{item.productName}</span>
-                        </div>
-                      </article>
-                    ))}
-                  </div>
-                ) : (
-                  <div className="pt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-sm text-[#5A554E]">
-                    <p>
-                      {reviewsSummary.loading
-                        ? 'Loading customer reviews…'
-                        : 'Every rating and Verified Buyer badge here comes strictly from real Bawa & Co. orders. Share your experience after delivery.'}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => navigateToSection('write-review')}
-                      className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] font-medium text-[#141311] border-b border-[#8A6D3B] pb-0.5 hover:text-[#8A6D3B] transition-colors shrink-0 self-start sm:self-auto"
-                    >
-                      Verify order &amp; post first review
-                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                )}
+                          <div className="pt-3 border-t border-[#DDD8CF] text-[11px] text-[#5A554E] flex items-center justify-between gap-2">
+                            <span className="font-medium text-[#141311] truncate">
+                              {item.authorName}
+                              {item.city ? ` · ${item.city}` : ''}
+                            </span>
+                            <span className="truncate max-w-[140px]">{item.productName}</span>
+                          </div>
+                        </article>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="pt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-sm text-[#5A554E]">
+                      <p>
+                        {reviewsSummary.loading
+                          ? 'Loading customer reviews…'
+                          : 'Every rating and Verified Buyer badge here comes strictly from real Bawa & Co. orders. Share your experience after delivery.'}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => navigateToSection('write-review')}
+                        className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] font-medium text-[#141311] border-b border-[#8A6D3B] pb-0.5 hover:text-[#8A6D3B] transition-colors shrink-0 self-start sm:self-auto"
+                      >
+                        Verify order &amp; post first review
+                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
             </section>
 

@@ -1551,7 +1551,7 @@ export function ProductDetailModal({
                 href={whatsappUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-full min-h-[40px] py-2 px-3 border border-[#DDD8CF] bg-[#F8F6F1] text-[#141311] hover:border-[#8A6D3B] text-xs flex items-center justify-center gap-2 transition-colors"
+                className="w-full min-h-[44px] py-2.5 px-4 border border-[#DDD8CF] bg-[#F8F6F1] text-[#141311] hover:border-[#8A6D3B] text-xs tracking-[0.08em] uppercase font-medium flex items-center justify-center gap-2 transition-colors"
               >
                 <MessageCircle className="w-3.5 h-3.5 text-[#8A6D3B]" />
                 WhatsApp Concierge

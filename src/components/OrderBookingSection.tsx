@@ -1692,7 +1692,7 @@ export function OrderBookingSection({
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full sm:w-auto px-8 py-3.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors disabled:opacity-60 whitespace-nowrap"
+                  className="w-full sm:w-auto min-h-[46px] inline-flex items-center justify-center px-8 py-3.5 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.08em] uppercase font-medium hover:bg-[#262420] transition-colors disabled:opacity-60 whitespace-nowrap"
                 >
                   {submitting
                     ? 'Processing…'
@@ -1715,7 +1715,7 @@ export function OrderBookingSection({
                     href={guestWhatsAppUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-2 text-xs text-[#141311] border border-[#DDD8CF] bg-[#F8F6F1] px-4 py-2.5 hover:border-[#8A6D3B] transition-colors whitespace-nowrap"
+                    className="min-h-[44px] inline-flex items-center justify-center gap-2 text-xs tracking-[0.06em] uppercase font-medium text-[#141311] border border-[#DDD8CF] bg-[#F8F6F1] px-5 py-2.5 hover:border-[#8A6D3B] transition-colors whitespace-nowrap"
                   >
                     <MessageCircle className="w-3.5 h-3.5 text-[#8A6D3B]" aria-hidden="true" />
                     Order via WhatsApp Concierge
@@ -1723,7 +1723,7 @@ export function OrderBookingSection({
                   <button
                     type="button"
                     onClick={onOpenMyOrders}
-                    className="text-xs text-[#5A554E] underline underline-offset-4 hover:text-[#141311] whitespace-nowrap"
+                    className="min-h-[44px] inline-flex items-center text-xs text-[#5A554E] underline underline-offset-4 hover:text-[#141311] whitespace-nowrap"
                   >
                     Track Orders &amp; Invoices
                   </button>
