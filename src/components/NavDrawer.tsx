@@ -32,6 +32,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 
 export type NavPageRoute =
   | 'home'
+  | 'collection'
   | 'bestsellers'
   | 'sale'
   | 'track-order'
@@ -110,6 +111,16 @@ export function NavDrawer({
       action: () => {
         onClose();
         onNavigatePage('home');
+      },
+    },
+    {
+      label: 'Collections',
+      desc: 'Polki Kundan, Temple Gold, Meenakari & Pearls',
+      icon: Sparkles,
+      active: activePage === 'collection',
+      action: () => {
+        onClose();
+        onNavigatePage('collection');
       },
     },
     {

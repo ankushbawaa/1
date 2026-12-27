@@ -510,10 +510,10 @@ export function AboutUsPage({
                 </span>
               </div>
               <h3 className="font-serif text-2xl sm:text-3xl text-[#141311] mb-3">
-                Dignified livelihoods in every hand-wired pearl.
+                100% women-sector manpower behind every customizable handmade jhumka.
               </h3>
               <p className="text-sm sm:text-[15px] text-[#5A554E] leading-[1.8] mb-5">
-                Traditional jhumka artistry survives largely because of the patience and precision of women artisans. From stringing delicate seed-pearl clusters and balancing ghungroo rims to hand-painting floral meenakari motifs and final quality checks, women shape the soul of every Bawa &amp; Co. pair.
+                Our defining competitive advantage is simple and deeply human: we create personalized, customizable, handmade jhumkas where 100% of our artisan manpower comes from the women sector. Women empowerment is not a side initiative — it is our core motive. From stringing delicate seed-pearl clusters and balancing ghungroo rims to customising bead colours, hand-painting floral meenakari motifs, and final quality checks, women artisans shape the soul of every Bawa &amp; Co. pair.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-4 pt-4 border-t border-[#DDD8CF]/70 text-xs text-[#5A554E] leading-relaxed">
                 <p>

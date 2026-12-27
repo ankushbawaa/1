@@ -570,10 +570,7 @@ export function ReviewsSection({
   };
 
   return (
-    <section
-      id="write-review"
-      className="scroll-mt-16 py-20 lg:py-24 px-6 lg:px-10 bg-[#F8F6F1] border-t border-[#DDD8CF]"
-    >
+    <section className="py-6 lg:py-8 px-6 lg:px-10 bg-[#F8F6F1]">
       <div className="max-w-3xl mx-auto">
         <div className="text-center space-y-2.5 mb-10">
           <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B]">

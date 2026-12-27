@@ -26,10 +26,11 @@ import {
   Send,
   Settings,
   Smartphone,
+  Sparkles,
   Star,
   X,
 } from 'lucide-react';
-import { db } from '../lib/firebase';
+import { auth, db } from '../lib/firebase';
 import { recordOrderActivity } from '../lib/orderActivities';
 import { detectReviewLanguage } from '../lib/reviews';
 import {
@@ -74,7 +75,12 @@ const ORDER_LIFECYCLE_EVENTS: EmailEventKey[] = [
   'feedback_followup',
 ];
 
-const ALL_EVENTS: EmailEventKey[] = ['customer_welcome', ...ORDER_LIFECYCLE_EVENTS];
+const ALL_EVENTS: EmailEventKey[] = [
+  'customer_welcome',
+  ...ORDER_LIFECYCLE_EVENTS,
+  'lunchtime_checkin',
+  'festival_wishes',
+];
 
 const STATUS_BADGE: Record<EmailDeliveryStatus, { label: string; cls: string }> = {
   queued: { label: 'Queued', cls: 'bg-[#F5EFE2] text-[#7A5B22] border-[#E0CFA8]' },
@@ -136,17 +142,61 @@ export function CustomerCommunicationCentre({
   const [savingSettings, setSavingSettings] = useState(false);
   const [sendingTest, setSendingTest] = useState(false);
 
+  // Lunchtime (2-3 PM IST) & Festival Wishes Broadcast
+  const [broadcastEvent, setBroadcastEvent] = useState<'lunchtime_checkin' | 'festival_wishes'>('lunchtime_checkin');
+  const [festivalName, setFestivalName] = useState('Diwali');
+  const [subscriberEmails, setSubscriberEmails] = useState<Array<{ email: string; name?: string }>>([]);
+  const [lunchStatus, setLunchStatus] = useState<{
+    isLunchtimeWindow: boolean;
+    istTimeLabel: string;
+    windowLabel: string;
+  } | null>(null);
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+
+  const uniqueCustomerRecipients = useMemo(() => {
+    const map = new Map<string, { email: string; name?: string }>();
+    for (const o of orders) {
+      const em = String(o.customerEmail || '').trim().toLowerCase();
+      if (em && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) && !map.has(em)) {
+        map.set(em, { email: em, name: o.customerName || 'Valued Patron' });
+      }
+    }
+    for (const s of subscriberEmails) {
+      const em = String(s.email || '').trim().toLowerCase();
+      if (em && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em) && !map.has(em)) {
+        map.set(em, { email: em, name: s.name || 'Valued Patron' });
+      }
+    }
+    return Array.from(map.values());
+  }, [orders, subscriberEmails]);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
-      const [statusData, loadedSettings, loadedLogs, fbSnap] = await Promise.all([
+      const [statusData, loadedSettings, loadedLogs, fbSnap, subSnap, lunchRes] = await Promise.all([
         fetchEmailProviderStatus(),
         loadEmailSettings(),
         loadEmailLogs(250),
         getDocs(query(collection(db, 'customerFeedback'), orderBy('createdAt', 'desc'), limit(100))).catch(
           () => getDocs(query(collection(db, 'customerFeedback'), limit(100)))
         ),
+        getDocs(query(collection(db, 'newsletterSubscribers'), limit(200))).catch(() => null),
+        fetch('/api/email/lunchtime-status').then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
+
+      if (lunchRes && typeof lunchRes.istTimeLabel === 'string') {
+        setLunchStatus(lunchRes);
+      }
+      if (subSnap) {
+        setSubscriberEmails(
+          subSnap.docs
+            .map((d) => {
+              const data = d.data() as { email?: string; name?: string };
+              return { email: String(data.email || '').trim().toLowerCase(), name: data.name };
+            })
+            .filter((x) => Boolean(x.email))
+        );
+      }
 
       setProviderStatus(statusData);
       setSettings(loadedSettings);
@@ -511,6 +561,68 @@ export function CustomerCommunicationCentre({
     await loadAll();
   };
 
+  const handleSendBroadcast = async () => {
+    if (uniqueCustomerRecipients.length === 0) {
+      setBanner({ type: 'info', text: 'No customer emails found in orders or subscribers yet.' });
+      return;
+    }
+    setSendingBroadcast(true);
+    setBanner(null);
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        setBanner({ type: 'err', text: 'Please sign in as admin to send customer broadcasts.' });
+        return;
+      }
+      const res = await fetch('/api/email/send-broadcast', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({
+          event: broadcastEvent,
+          festivalName: broadcastEvent === 'festival_wishes' ? festivalName.trim() || 'this festival' : undefined,
+          recipients: uniqueCustomerRecipients.slice(0, 200),
+          siteUrl: typeof window !== 'undefined' ? window.location.origin : undefined,
+          override: settings.templates[broadcastEvent]
+            ? {
+                subject: settings.templates[broadcastEvent].subject,
+                bodyText: settings.templates[broadcastEvent].bodyText,
+              }
+            : undefined,
+        }),
+      });
+      const data = (await res.json()) as {
+        sent?: number;
+        skipped?: number;
+        failed?: number;
+        error?: string;
+        detail?: string;
+      };
+      if (!res.ok) {
+        setBanner({ type: 'err', text: data.error || data.detail || 'Broadcast request failed.' });
+        return;
+      }
+      setBanner({
+        type: (data.sent || 0) > 0 ? 'ok' : 'info',
+        text: `Broadcast complete — Sent: ${data.sent || 0}, Skipped: ${data.skipped || 0}, Failed: ${data.failed || 0}.${
+          (data.sent || 0) === 0 && !providerStatus?.configured
+            ? ' Configure RESEND_API_KEY or SMTP credentials on the server for live email dispatch.'
+            : ''
+        }`,
+      });
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to send broadcast email.',
+      });
+    } finally {
+      setSendingBroadcast(false);
+    }
+  };
+
   const updateTemplateField = (
     eventKey: EmailEventKey,
     patch: Partial<EmailAutomationSettings['templates'][EmailEventKey]>
@@ -651,6 +763,105 @@ export function CustomerCommunicationCentre({
                 <p className="font-serif text-2xl text-[#1D1917] mt-1">{card.value}</p>
               </div>
             ))}
+          </div>
+
+          {/* Lunchtime (2-3 PM IST) & Concise Festival Wishes Broadcast */}
+          <div className="bg-[#FAF6EE] border border-[#DDD8CF] p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-[#E2D9CB] pb-3">
+              <div>
+                <p className="text-[10px] uppercase tracking-[0.2em] text-[#8A6D3B] flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                  Personal Patron Outreach · Signed by Ankush Kumar Bawa, CEO
+                </p>
+                <h3 className="font-serif text-lg text-[#5C1D24] mt-0.5">
+                  Lunchtime Check-In (2–3 PM IST) &amp; Festival Wishes
+                </h3>
+              </div>
+              {lunchStatus && (
+                <span
+                  className={`px-3 py-1 text-[10px] uppercase tracking-[0.12em] border whitespace-nowrap ${
+                    lunchStatus.isLunchtimeWindow
+                      ? 'bg-[#EEF6EE] text-[#1E5631] border-[#BBD9BE]'
+                      : 'bg-white text-[#5A554E] border-[#CFCBC4]'
+                  }`}
+                >
+                  {lunchStatus.isLunchtimeWindow
+                    ? `Live Lunch Window · ${lunchStatus.istTimeLabel}`
+                    : `IST ${lunchStatus.istTimeLabel} · Window 2–3 PM`}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <label className="md:col-span-4 block">
+                <span className="block text-[10px] uppercase tracking-[0.14em] text-[#7A6B5D] mb-1">
+                  Campaign Type
+                </span>
+                <select
+                  value={broadcastEvent}
+                  onChange={(e) =>
+                    setBroadcastEvent(e.target.value as 'lunchtime_checkin' | 'festival_wishes')
+                  }
+                  className="w-full border border-[#CFCBC4] px-3 py-2 text-xs bg-white"
+                >
+                  <option value="lunchtime_checkin">
+                    Lunchtime Check-In (2–3 PM IST) — Casual Scroll &amp; Feel-Good
+                  </option>
+                  <option value="festival_wishes">
+                    Concise Festival Wishes — CEO Ankush Kumar Bawa
+                  </option>
+                </select>
+              </label>
+
+              {broadcastEvent === 'festival_wishes' && (
+                <label className="md:col-span-3 block">
+                  <span className="block text-[10px] uppercase tracking-[0.14em] text-[#7A6B5D] mb-1">
+                    Festival Name
+                  </span>
+                  <input
+                    type="text"
+                    value={festivalName}
+                    onChange={(e) => setFestivalName(e.target.value.slice(0, 40))}
+                    placeholder="Diwali, Lohri, Eid, Holi..."
+                    className="w-full border border-[#CFCBC4] px-3 py-2 text-xs bg-white"
+                  />
+                </label>
+              )}
+
+              <div
+                className={`${
+                  broadcastEvent === 'festival_wishes' ? 'md:col-span-5' : 'md:col-span-8'
+                } flex flex-wrap items-center justify-between md:justify-end gap-2.5`}
+              >
+                <span className="text-[11px] text-[#5A554E] tabular-nums">
+                  Audience: <strong>{uniqueCustomerRecipients.length}</strong> unique customer
+                  {uniqueCustomerRecipients.length === 1 ? '' : 's'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTemplateEvent(broadcastEvent);
+                    setTab('settings');
+                  }}
+                  className="px-3.5 py-2 border border-[#CFCBC4] bg-white text-[10px] uppercase tracking-[0.12em] hover:border-[#5C1D24] cursor-pointer"
+                >
+                  Edit / Preview Copy
+                </button>
+                <button
+                  type="button"
+                  disabled={sendingBroadcast || uniqueCustomerRecipients.length === 0}
+                  onClick={() => void handleSendBroadcast()}
+                  className="inline-flex items-center gap-1.5 bg-[#5C1D24] text-[#F8F2E7] px-4 py-2 text-[10px] uppercase tracking-[0.14em] hover:bg-[#46141A] disabled:opacity-50 cursor-pointer"
+                >
+                  {sendingBroadcast ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" />
+                  )}
+                  Send to All ({uniqueCustomerRecipients.length})
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="flex flex-col sm:flex-row gap-3">
@@ -1167,7 +1378,7 @@ export function CustomerCommunicationCentre({
                 Supported tokens: <code>{'{{customerName}}'}</code>, <code>{'{{orderNumber}}'}</code>,{' '}
                 <code>{'{{orderTotal}}'}</code>, <code>{'{{courierName}}'}</code>,{' '}
                 <code>{'{{awbNumber}}'}</code>, <code>{'{{trackingUrl}}'}</code>,{' '}
-                <code>{'{{feedbackUrl}}'}</code>
+                <code>{'{{feedbackUrl}}'}</code>, <code>{'{{festivalName}}'}</code>
               </p>
 
               <div className="flex flex-wrap gap-2 pt-2">

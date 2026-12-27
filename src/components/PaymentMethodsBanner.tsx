@@ -19,10 +19,10 @@ function RazorpayLogoMark() {
         aria-hidden="true"
         className="shrink-0"
       >
-        <path d="M7.35 0.5L4.1 8.4H7.2L6.05 13.5L11.2 4.65H7.65L9.1 0.5H7.35Z" fill="#072654" />
+        <path d="M7.35 0.5L4.1 8.4H7.2L6.05 13.5L11.2 4.65H7.65L9.1 0.5H7.35Z" fill="#072654" className="pm-razorpay-dark" />
         <path d="M4.35 5.25L0.8 13.5H4.2L6.3 8.4H3.65L4.35 5.25Z" fill="#3395FF" />
       </svg>
-      <span className="font-serif italic font-bold tracking-tight text-[#072654] text-lg sm:text-xl">
+      <span className="font-serif italic font-bold tracking-tight text-[#072654] pm-navy text-lg sm:text-xl">
         Razorpay
       </span>
     </span>
@@ -36,7 +36,7 @@ export function PaymentMethodsBanner({
   // All requested payment methods matching the design asset precisely
   const items = [
     { key: 'upi', label: 'UPI', render: (
-      <span className="inline-flex flex-col items-center justify-center font-sans font-extrabold tracking-tight text-[#222222] text-sm select-none">
+      <span className="inline-flex flex-col items-center justify-center font-sans font-extrabold tracking-tight text-[#222222] pm-ink text-sm select-none">
         <span className="flex items-center tracking-tighter">
           <span>UPI</span>
           <span className="flex flex-col ml-0.5 scale-90">
@@ -44,27 +44,27 @@ export function PaymentMethodsBanner({
             <span className="w-1.5 h-1.5 bg-[#0F7B3F] rounded-full inline-block" />
           </span>
         </span>
-        <span className="text-[7px] font-medium tracking-[0.1em] text-[#555555] uppercase mt-0.5">
+        <span className="text-[7px] font-medium tracking-[0.1em] text-[#555555] pm-muted uppercase mt-0.5">
           Unified Payments
         </span>
       </span>
     )},
     { key: 'visa', label: 'Visa', render: (
-      <span className="font-sans font-black italic tracking-tight text-[#1A1F71] text-lg select-none">
+      <span className="font-sans font-black italic tracking-tight text-[#1A1F71] pm-navy text-lg select-none">
         VISA
       </span>
     )},
     { key: 'mastercard', label: 'Mastercard', render: (
       <span className="inline-flex items-center select-none">
         <span className="relative w-5 h-5 rounded-full bg-[#EB001B]" />
-        <span className="relative -ml-2.5 w-5 h-5 rounded-full bg-[#F79E1B]/90 mix-blend-multiply" />
-        <span className="ml-1 font-sans font-bold text-[10px] text-[#222222] tracking-tighter">
+        <span className="relative -ml-2.5 w-5 h-5 rounded-full bg-[#F79E1B]/90 mix-blend-multiply pm-mc-yellow" />
+        <span className="ml-1 font-sans font-bold text-[10px] text-[#222222] pm-ink tracking-tighter">
           mastercard
         </span>
       </span>
     )},
     { key: 'rupay', label: 'RuPay', render: (
-      <span className="inline-flex items-center font-sans font-extrabold italic text-[#1E3A6D] text-sm select-none">
+      <span className="inline-flex items-center font-sans font-extrabold italic text-[#1E3A6D] pm-navy text-sm select-none">
         RuPay
         <span className="flex flex-col ml-1 scale-85">
           <span className="w-1.5 h-1.5 bg-[#E87722] rounded-full inline-block mb-0.5" />
@@ -78,7 +78,7 @@ export function PaymentMethodsBanner({
       </span>
     )},
     { key: 'gpay', label: 'Google Pay', render: (
-      <span className="inline-flex items-center gap-1 font-sans font-medium text-xs text-[#3C4043] select-none">
+      <span className="inline-flex items-center gap-1 font-sans font-medium text-xs text-[#3C4043] pm-ink select-none">
         <span className="font-bold text-sm">
           <span className="text-[#4285F4]">G</span>
           <span className="text-[#EA4335]">p</span>
@@ -92,18 +92,18 @@ export function PaymentMethodsBanner({
         <span className="w-5 h-5 rounded-full bg-[#5f259f] text-white flex items-center justify-center font-bold text-[10px]">
           पे
         </span>
-        <span className="font-sans font-bold text-xs text-[#5f259f] tracking-tight">
+        <span className="font-sans font-bold text-xs text-[#5f259f] pm-purple tracking-tight">
           PhonePe
         </span>
       </span>
     )},
     { key: 'paytm', label: 'Paytm', render: (
       <span className="font-sans font-black text-[#00b9f1] text-xs tracking-tighter select-none">
-        pay<span className="text-[#002e6e]">tm</span>
+        pay<span className="text-[#002e6e] pm-navy">tm</span>
       </span>
     )},
     { key: 'amazon', label: 'Amazon Pay', render: (
-      <span className="inline-flex flex-col items-start leading-none font-sans font-bold text-xs text-[#111111] select-none">
+      <span className="inline-flex flex-col items-start leading-none font-sans font-bold text-xs text-[#111111] pm-ink select-none">
         <span>amazon pay</span>
         <svg width="42" height="10" viewBox="0 0 60 14" fill="none" className="mt-0.5">
           <path
@@ -118,19 +118,19 @@ export function PaymentMethodsBanner({
     )},
     { key: 'netbanking', label: 'Net Banking', render: (
       <span className="inline-flex flex-col items-center justify-center font-sans font-bold text-[10px] tracking-tight text-[#141311] select-none">
-        <span className="uppercase tracking-[0.12em] text-[#072654]">Net Banking</span>
+        <span className="uppercase tracking-[0.12em] text-[#072654] pm-navy">Net Banking</span>
         <span className="text-[8px] font-normal text-[#5A554E]">All Indian Banks</span>
       </span>
     )},
     { key: 'debit', label: 'Debit Cards', render: (
       <span className="inline-flex flex-col items-center justify-center font-sans font-bold text-[10px] tracking-tight text-[#141311] select-none">
-        <span className="uppercase tracking-[0.12em] text-[#072654]">Debit Cards</span>
+        <span className="uppercase tracking-[0.12em] text-[#072654] pm-navy">Debit Cards</span>
         <span className="text-[8px] font-normal text-[#5A554E]">Instant OTP Verification</span>
       </span>
     )},
     { key: 'credit', label: 'Credit Cards', render: (
       <span className="inline-flex flex-col items-center justify-center font-sans font-bold text-[10px] tracking-tight text-[#141311] select-none">
-        <span className="uppercase tracking-[0.12em] text-[#072654]">Credit Cards</span>
+        <span className="uppercase tracking-[0.12em] text-[#072654] pm-navy">Credit Cards</span>
         <span className="text-[8px] font-normal text-[#5A554E]">EMI &amp; Rewards</span>
       </span>
     )},

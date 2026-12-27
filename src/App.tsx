@@ -18,14 +18,18 @@ import {
 import {
   ArrowRight,
   BadgeCheck,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Heart,
   Instagram,
   Linkedin,
   Mail,
   Menu,
   MessageCircle,
+  Moon,
   Search,
   Star,
+  Sun,
   User as UserIcon,
   X,
 } from 'lucide-react';
@@ -70,7 +74,14 @@ import type { AdminDrawerTab } from './components/OrdersAdminDrawer';
 import { NavDrawer, NavPageRoute } from './components/NavDrawer';
 import { ScrollReveal } from './components/ScrollReveal';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
-import { AmazonHomeSections } from './components/AmazonHomeSections';
+import { LuxuryHomePage } from './components/LuxuryHomePage';
+import { CollectionPage } from './components/CollectionPage';
+import {
+  PatronPreference,
+  PersonalizedGreetingBar,
+  loadPatronPreferences,
+} from './components/PersonalizedGreetingBar';
+import { AIConciergeWidget } from './components/AIConciergeWidget';
 
 const VirtualTryOnStudio = lazy(() =>
   import('./components/VirtualTryOnStudio').then((m) => ({ default: m.VirtualTryOnStudio }))
@@ -121,8 +132,20 @@ function loadStoredJson<T>(key: string, fallback: T): T {
   }
 }
 
+function resolveCollectionSlugFromHash(hash: string): string {
+  const clean = hash.replace(/^#/, '').toLowerCase();
+  if (clean.startsWith('collection/')) {
+    return clean.slice('collection/'.length).split('?')[0] || 'all';
+  }
+  if (clean === 'collection' || clean === 'collections') {
+    return 'all';
+  }
+  return 'all';
+}
+
 function resolvePageFromHash(hash: string): NavPageRoute {
   const clean = hash.replace(/^#/, '').toLowerCase();
+  if (clean.startsWith('collection/') || clean === 'collections') return 'collection';
   if (clean.startsWith('policies')) return 'policies';
   if (clean.startsWith('feedback')) return 'feedback';
   if (clean.startsWith('unsubscribe')) return 'unsubscribe';
@@ -242,6 +265,37 @@ function Storefront() {
   });
   const [showAllReviews, setShowAllReviews] = useState(false);
 
+  // Day / Night theme mode
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    if (typeof window === 'undefined') return 'light';
+    try {
+      return window.localStorage.getItem('bawa_theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try {
+      window.localStorage.setItem('bawa_theme', theme);
+    } catch {
+      // ignore storage errors
+    }
+  }, [theme]);
+
+  // Personalized greeting & AI Concierge state
+  const [patronPrefs, setPatronPrefs] = useState<PatronPreference>(() =>
+    loadPatronPreferences()
+  );
+  const [aiOpen, setAiOpen] = useState(false);
+
+  // Dedicated collection route slug & quiet header search overlay
+  const [collectionSlug, setCollectionSlug] = useState<string>(() =>
+    typeof window !== 'undefined' ? resolveCollectionSlugFromHash(window.location.hash) : 'all'
+  );
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [writeReviewOpen, setWriteReviewOpen] = useState(false);
+
   // Footer newsletter state (with explicit consent)
   const [newsletterEmail, setNewsletterEmail] = useState('');
   const [newsletterConsent, setNewsletterConsent] = useState(false);
@@ -286,6 +340,13 @@ function Storefront() {
         description:
           'Discover handcrafted Indian jhumkas inspired by heritage, artistry and modern elegance. Polki kundan, antique temple gold, rose meenakari & pearl drops.',
         path: '',
+      },
+      collection: {
+        title: 'Signature Collections | Bawa & Co. — Maison Aurelle',
+        description:
+          'Browse handcrafted Indian jhumka collections: Polki Kundan, Antique Temple Gold, Rose Meenakari, Pearl Drops, and Oxidized Silver.',
+        path: `#collection/${collectionSlug}`,
+        breadcrumb: 'Collections',
       },
       bestsellers: {
         title: 'Signature Best Sellers | Bawa & Co. — Maison Aurelle',
@@ -364,6 +425,9 @@ function Storefront() {
       }
       if (h.toLowerCase().startsWith('#policies')) {
         setPolicyTab(resolvePolicyTabFromHash(h));
+      }
+      if (h.toLowerCase().startsWith('#collection/') || h.toLowerCase() === '#collections') {
+        setCollectionSlug(resolveCollectionSlugFromHash(h));
       }
       setActivePage(resolvePageFromHash(h));
     };
@@ -788,7 +852,14 @@ function Storefront() {
 
   const navigateToPage = (page: NavPageRoute) => {
     setActivePage(page);
-    const nextHash = page === 'home' ? '#home' : page === 'policies' ? `#policies/${policyTab}` : `#${page}`;
+    const nextHash =
+      page === 'home'
+        ? '#home'
+        : page === 'policies'
+          ? `#policies/${policyTab}`
+          : page === 'collection'
+            ? `#collection/${encodeURIComponent(collectionSlug || 'all')}`
+            : `#${page}`;
     if (window.location.hash !== nextHash) {
       window.history.pushState(null, '', nextHash);
     }
@@ -869,9 +940,22 @@ function Storefront() {
     }, 350);
   };
 
+  const openCollectionPage = (slug: string) => {
+    const clean = slug.trim().toLowerCase() || 'all';
+    setCollectionSlug(clean);
+    setActivePage('collection');
+    setSearchOpen(false);
+    window.history.pushState(null, '', `#collection/${encodeURIComponent(clean)}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const navigateToSection = (id: string) => {
     if (id === 'book-order' || id === 'order') {
       navigateToPage('order');
+      return;
+    }
+    if (id === 'collection' || id === 'collections') {
+      openCollectionPage('all');
       return;
     }
     if (
@@ -890,6 +974,7 @@ function Storefront() {
         if (id === 'top') {
           window.scrollTo({ top: 0, behavior: 'smooth' });
         } else {
+          if (id === 'write-review') setWriteReviewOpen(true);
           const el = document.getElementById(id);
           if (el) el.scrollIntoView({ behavior: 'smooth' });
         }
@@ -900,8 +985,13 @@ function Storefront() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    const el = document.getElementById(id);
-    if (el) el.scrollIntoView({ behavior: 'smooth' });
+    if (id === 'write-review') {
+      setWriteReviewOpen(true);
+    }
+    window.setTimeout(() => {
+      const el = document.getElementById(id);
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }, 30);
   };
 
   const openOrdersPanel = (tab: AdminDrawerTab) => {
@@ -917,162 +1007,251 @@ function Storefront() {
         </div>
       )}
 
-      {/* Two-Tier Amazon-Inspired Luxury Header */}
-      <header className="sticky top-0 z-40 bg-[#F8F6F1] border-b border-[#DDD8CF]">
-        {/* Tier 1: Logo, Search, User/Wishlist/Bag/Menu */}
-        <div className="max-w-7xl mx-auto h-16 px-4 sm:px-8 lg:px-12 flex items-center justify-between gap-4 sm:gap-6">
+      {/* Classic Two-Tier Bawa & Co. Luxury Header */}
+      <header className="sticky top-0 z-40 bg-[#F8F6F1]/95 backdrop-blur-sm border-b border-[#DDD8CF]">
+        {/* Row 1: Brand Wordmark · Search Bar · Actions */}
+        <div className="max-w-7xl mx-auto min-h-[70px] sm:min-h-[76px] px-4 sm:px-6 lg:px-8 py-2.5 flex items-center justify-between gap-3 lg:gap-6">
+          {/* Brand Wordmark + Maison Aurelle */}
           <button
             type="button"
             onClick={() => navigateToPage('home')}
-            className="flex flex-col items-start shrink-0 leading-none"
+            className="text-left leading-none shrink-0 group"
           >
-            <span className="font-serif text-[21px] sm:text-[23px] tracking-[0.05em] text-[#141311] whitespace-nowrap">
+            <span className="block font-serif text-[23px] sm:text-[26px] tracking-[0.02em] text-[#141311] whitespace-nowrap">
               Bawa &amp; Co.
             </span>
-            <span className="text-[9px] uppercase tracking-[0.22em] text-[#8A6D3B] mt-0.5 hidden sm:block">
+            <span className="block text-[9px] sm:text-[9.5px] uppercase tracking-[0.22em] text-[#8A6D3B] mt-1 whitespace-nowrap">
               Maison Aurelle
             </span>
           </button>
 
-          {/* Prominent Central Search Bar */}
-          <div className="flex-1 max-w-xl mx-2 sm:mx-6">
-            <div className="relative flex items-center">
-              <Search className="absolute left-3.5 w-4 h-4 text-[#767067]" aria-hidden="true" />
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={searchQuery}
-                onChange={(e) => {
-                  setSearchQuery(e.target.value);
-                  if (activePage !== 'home') navigateToPage('home');
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    navigateToSection('collection');
-                  }
-                }}
-                placeholder="Search jhumkas, polki kundan, temple collection, meenakari..."
-                aria-label="Search Bawa & Co. jhumka catalogue"
-                className="w-full h-10 pl-10 pr-24 bg-[#FFFFFF] border border-[#DDD8CF] text-xs text-[#141311] placeholder:text-[#767067] focus:border-[#8A6D3B] focus:outline-none transition-colors"
-              />
-              <button
-                type="button"
-                onClick={() => navigateToSection('collection')}
-                className="absolute right-1 px-3 h-8 bg-[#141311] text-[#F8F6F1] text-[10px] uppercase tracking-[0.1em] font-medium hover:bg-[#8A6D3B] transition-colors"
-              >
-                Search
-              </button>
-            </div>
-          </div>
+          {/* Desktop Central Search Bar */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              openCollectionPage('all');
+            }}
+            className="hidden md:flex flex-1 max-w-xl items-center bg-[#FFFFFF] border border-[#DDD8CF] focus-within:border-[#8A6D3B] transition-colors h-11 pl-3.5 pr-1"
+          >
+            <Search className="w-4 h-4 text-[#767067] shrink-0 mr-2.5" aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search jhumkas, polki kundan, temple collection, meenakari..."
+              aria-label="Search Bawa & Co. collections"
+              className="flex-1 min-w-0 bg-transparent text-xs sm:text-[13px] text-[#141311] placeholder:text-[#767067] focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="h-9 px-4 sm:px-5 bg-[#141311] text-[#F8F6F1] text-[10px] sm:text-[11px] uppercase tracking-[0.12em] font-medium hover:bg-[#8A6D3B] transition-colors whitespace-nowrap shrink-0"
+            >
+              Search
+            </button>
+          </form>
 
-          {/* Right Actions */}
+          {/* Right Action Controls */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <button
               type="button"
-              aria-label="Track orders"
+              aria-label="Search collections"
+              onClick={() => {
+                setSearchOpen((prev) => !prev);
+              }}
+              className="md:hidden w-9 h-9 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:border-[#8A6D3B] hover:text-[#8A6D3B] transition-colors shrink-0"
+            >
+              <Search className="w-4 h-4" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => navigateToPage('track-order')}
-              className="hidden md:flex items-center gap-1 px-3 h-10 border border-[#DDD8CF] bg-[#FFFFFF] text-xs text-[#141311] hover:bg-[#EFEDE7] transition-colors whitespace-nowrap"
+              className="hidden lg:inline-flex items-center justify-center h-10 px-4 border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] text-xs tracking-[0.03em] hover:border-[#8A6D3B] hover:text-[#8A6D3B] transition-colors whitespace-nowrap shrink-0"
             >
               Track Orders
             </button>
+
+            <button
+              type="button"
+              aria-label={theme === 'dark' ? 'Switch to day mode' : 'Switch to night mode'}
+              title={theme === 'dark' ? 'Day Mode' : 'Night Mode'}
+              onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:border-[#8A6D3B] hover:text-[#8A6D3B] transition-colors shrink-0"
+            >
+              {theme === 'dark' ? (
+                <Sun className="w-4 h-4 text-[#C8A86B]" aria-hidden="true" />
+              ) : (
+                <Moon className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+
             <button
               type="button"
               aria-label="Account and orders"
               onClick={() => openOrdersPanel('orders')}
-              className="w-10 h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
-              title="Account & Sign-In"
+              className="hidden sm:flex w-10 h-10 items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:border-[#8A6D3B] hover:text-[#8A6D3B] transition-colors shrink-0"
             >
-              <UserIcon className="w-4 h-4" />
+              <UserIcon className="w-4 h-4" aria-hidden="true" />
             </button>
+
             <button
               type="button"
               aria-label={`Saved wishlist (${wishlistIds.length})`}
               onClick={() => setWishlistOpen(true)}
-              className="relative w-10 h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
+              className="relative w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:border-[#8A6D3B] hover:text-[#8A6D3B] transition-colors shrink-0"
             >
               <Heart
                 className={`w-4 h-4 ${wishlistIds.length > 0 ? 'fill-[#5C1D24] text-[#5C1D24]' : ''}`}
+                aria-hidden="true"
               />
               {wishlistIds.length > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-[#5C1D24] text-[#F8F6F1] text-[10px] leading-4 text-center tabular-nums">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 bg-[#5C1D24] text-[#F8F6F1] text-[9px] leading-4 text-center tabular-nums">
                   {wishlistIds.length}
                 </span>
               )}
             </button>
+
             <button
               type="button"
               onClick={() => setBagOpen(true)}
-              className="min-h-[40px] px-3.5 sm:px-4 py-2 bg-[#141311] text-[#F8F6F1] text-xs tracking-[0.05em] font-medium hover:bg-[#262420] transition-colors whitespace-nowrap shrink-0 tabular-nums"
+              className="h-9 sm:h-10 px-3.5 sm:px-5 bg-[#141311] text-[#F8F6F1] text-xs font-medium tracking-[0.04em] hover:bg-[#8A6D3B] transition-colors whitespace-nowrap shrink-0 tabular-nums"
             >
               Bag ({bagCount})
             </button>
+
             <button
               type="button"
-              aria-label="Open store navigation menu"
+              aria-label="Open menu"
               onClick={() => setMenuOpen(true)}
-              className="w-10 h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:bg-[#EFEDE7] transition-colors shrink-0"
+              className="w-9 h-9 sm:w-10 sm:h-10 flex items-center justify-center border border-[#DDD8CF] bg-[#FFFFFF] text-[#141311] hover:border-[#8A6D3B] hover:text-[#8A6D3B] transition-colors shrink-0"
             >
-              <Menu className="w-4 h-4" />
+              <Menu className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>
 
-        {/* Tier 2: Horizontally Scrollable Categories Bar */}
-        <div className="border-t border-[#DDD8CF] bg-[#FFFFFF] px-4 sm:px-8 lg:px-12">
-          <div
-            className="max-w-7xl mx-auto flex items-center gap-6 overflow-x-auto py-2.5 scrollbar-none"
-            style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
-          >
+        {/* Mobile Toggleable Search Row */}
+        {searchOpen && (
+          <div className="md:hidden border-t border-[#DDD8CF] bg-[#FFFFFF] px-4 py-2.5">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                openCollectionPage('all');
+              }}
+              className="flex items-center gap-2 border border-[#DDD8CF] pl-3 pr-1 h-10 bg-[#F8F6F1]"
+            >
+              <Search className="w-4 h-4 text-[#767067] shrink-0" aria-hidden="true" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search jhumkas, polki kundan..."
+                aria-label="Search Bawa & Co. collections"
+                className="flex-1 min-w-0 bg-transparent text-xs text-[#141311] placeholder:text-[#767067] focus:outline-none"
+              />
+              <button
+                type="submit"
+                className="h-8 px-3 bg-[#141311] text-[#F8F6F1] text-[10px] uppercase tracking-[0.12em] font-medium"
+              >
+                Search
+              </button>
+              <button
+                type="button"
+                aria-label="Close search"
+                onClick={() => setSearchOpen(false)}
+                className="p-1 text-[#767067] hover:text-[#141311]"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Row 2: Classic Category Sub-Navigation Strip */}
+        <nav
+          aria-label="Jewellery categories"
+          className="border-t border-[#DDD8CF] bg-[#FFFFFF] overflow-x-auto scrollbar-none"
+          style={{ scrollbarWidth: 'none', msOverflowStyle: 'none' }}
+        >
+          <div className="w-max min-w-full max-w-[1440px] mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-center gap-4 lg:gap-5 xl:gap-6 h-11">
             {[
-              { label: 'All Jewellery', cat: 'All' },
-              { label: 'Jhumkas', cat: 'Jhumkas' },
-              { label: 'Temple Collection', cat: 'Temple Collection' },
-              { label: 'Polki Kundan', cat: 'Polki Kundan' },
-              { label: 'Meenakari', cat: 'Meenakari' },
-              { label: 'Pearl Collection', cat: 'Pearl Collection' },
-              { label: 'New Arrivals', cat: 'All', search: 'New' },
-              { label: 'Bestsellers', cat: 'All', search: 'Bestseller' },
-              { label: 'Festive Edit', cat: 'Jhumkas' },
-              { label: 'Offers & Sale', cat: 'All', search: 'Sale' },
-            ].map((item) => {
-              const active = selectedCategory === item.cat && (!item.search || searchQuery.includes(item.search));
-              return (
-                <button
-                  key={item.label}
-                  type="button"
-                  onClick={() => {
-                    setSelectedCategory(item.cat as any);
-                    if (item.search) setSearchQuery(item.search);
-                    else setSearchQuery('');
-                    navigateToPage('home');
-                    const el = document.getElementById('collection');
-                    if (el) el.scrollIntoView({ behavior: 'smooth' });
-                  }}
-                  className={`text-xs uppercase tracking-[0.08em] whitespace-nowrap shrink-0 transition-colors py-1 ${
-                    active ? 'text-[#8A6D3B] font-medium border-b border-[#8A6D3B]' : 'text-[#3F3B36] hover:text-[#141311]'
-                  }`}
-                >
-                  {item.label}
-                </button>
-              );
-            })}
+              {
+                label: 'ALL JEWELLERY',
+                active: activePage === 'collection' && collectionSlug === 'all',
+                onClick: () => openCollectionPage('all'),
+              },
+              {
+                label: 'JHUMKAS',
+                active: activePage === 'collection' && collectionSlug === 'jhumkas',
+                onClick: () => openCollectionPage('jhumkas'),
+              },
+              {
+                label: 'TEMPLE COLLECTION',
+                active: activePage === 'collection' && collectionSlug === 'temple-gold',
+                onClick: () => openCollectionPage('temple-gold'),
+              },
+              {
+                label: 'POLKI KUNDAN',
+                active: activePage === 'collection' && collectionSlug === 'polki-kundan',
+                onClick: () => openCollectionPage('polki-kundan'),
+              },
+              {
+                label: 'MEENAKARI',
+                active: activePage === 'collection' && collectionSlug === 'meenakari',
+                onClick: () => openCollectionPage('meenakari'),
+              },
+              {
+                label: 'PEARL COLLECTION',
+                active: activePage === 'collection' && collectionSlug === 'pearl-drops',
+                onClick: () => openCollectionPage('pearl-drops'),
+              },
+              {
+                label: 'NEW ARRIVALS',
+                active: activePage === 'collection' && collectionSlug === 'new-arrivals',
+                onClick: () => openCollectionPage('new-arrivals'),
+              },
+              {
+                label: 'BESTSELLERS',
+                active: activePage === 'bestsellers',
+                onClick: () => navigateToPage('bestsellers'),
+              },
+              {
+                label: 'FESTIVE EDIT',
+                active: activePage === 'collection' && collectionSlug === 'festive-edit',
+                onClick: () => openCollectionPage('festive-edit'),
+              },
+              {
+                label: 'OFFERS & SALE',
+                active: activePage === 'sale',
+                onClick: () => navigateToPage('sale'),
+              },
+            ].map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={item.onClick}
+                className={`h-full inline-flex items-center text-[10.5px] lg:text-[11px] uppercase tracking-[0.09em] whitespace-nowrap shrink-0 border-b-2 transition-colors ${
+                  item.active
+                    ? 'text-[#8A6D3B] border-[#8A6D3B] font-medium'
+                    : 'text-[#141311] border-transparent hover:text-[#8A6D3B]'
+                }`}
+              >
+                {item.label}
+              </button>
+            ))}
             <button
               type="button"
               onClick={() => navigateToSection('reviews')}
-              className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] whitespace-nowrap shrink-0 transition-colors py-1 text-[#8A6D3B] font-medium hover:text-[#141311]"
+              className="h-full inline-flex items-center gap-1.5 text-[10.5px] lg:text-[11px] uppercase tracking-[0.09em] text-[#8A6D3B] hover:text-[#141311] whitespace-nowrap shrink-0 border-b-2 border-transparent transition-colors font-medium"
             >
-              <Star className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37]" aria-hidden="true" />
-              <span>
-                Reviews
-                {reviewsSummary.totalCount > 0
-                  ? ` · ${reviewsSummary.averageRating.toFixed(1)}`
-                  : ''}
-              </span>
+              <Star className="w-3 h-3 fill-[#C8A86B] text-[#C8A86B]" aria-hidden="true" />
+              REVIEWS
             </button>
           </div>
-        </div>
+        </nav>
 
-        {/* Scroll Progress Indicator */}
+        {/* Hairline Scroll Progress */}
         <div aria-hidden="true" className="h-px w-full overflow-hidden">
           <div
             className="h-full bg-[#8A6D3B] origin-left transition-transform duration-150 ease-out"
@@ -1080,6 +1259,15 @@ function Storefront() {
           />
         </div>
       </header>
+
+      {/* Always-accessible Personalized Greeting Notification Bar */}
+      <PersonalizedGreetingBar
+        userName={user?.displayName}
+        isSignedIn={Boolean(user)}
+        prefs={patronPrefs}
+        onUpdatePrefs={setPatronPrefs}
+        onOpenAi={() => setAiOpen(true)}
+      />
 
       <main id="top" className="flex-1">
         <Suspense
@@ -1154,550 +1342,81 @@ function Storefront() {
           <FeedbackPage onBack={() => navigateToPage('home')} />
         ) : activePage === 'unsubscribe' ? (
           <UnsubscribePage onBackToShop={() => navigateToPage('home')} />
+        ) : activePage === 'collection' ? (
+          <CollectionPage
+            slug={collectionSlug}
+            products={products}
+            activeFinishes={activeFinishes}
+            wishlistIds={wishlistIds}
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            onSelectCollection={openCollectionPage}
+            onToggleWishlist={toggleWishlist}
+            onSelectFinish={handleSelectFinish}
+            onOpenDetail={setSelectedProduct}
+            onAddToBag={handleAddToBag}
+            onBookNow={handleBookNow}
+            onTryLive={(p) => setTryOnProduct(p)}
+            onNavigateHome={() => navigateToPage('home')}
+            onNavigateBestSellers={() => navigateToPage('bestsellers')}
+            onNavigateSale={() => navigateToPage('sale')}
+          />
         ) : (
           <>
-            <AmazonHomeSections
+            <LuxuryHomePage
               products={products}
               activeFinishes={activeFinishes}
               wishlistIds={wishlistIds}
-              recentlyViewedIds={recentlyViewedIds}
+              heroKicker={storeSettings.heroKicker}
+              heroTitle={storeSettings.heroTitle}
+              heroSubtitle={storeSettings.heroSubtitle}
+              reviewsSummary={reviewsSummary}
+              showAllReviews={showAllReviews}
+              onToggleAllReviews={() => setShowAllReviews((prev) => !prev)}
+              onOpenWriteReview={() => {
+                setWriteReviewOpen(true);
+                window.setTimeout(() => {
+                  document.getElementById('write-review')?.scrollIntoView({ behavior: 'smooth' });
+                }, 40);
+              }}
+              onOpenCollection={openCollectionPage}
+              onOpenDetail={setSelectedProduct}
               onToggleWishlist={toggleWishlist}
               onSelectFinish={handleSelectFinish}
-              onOpenDetail={setSelectedProduct}
               onAddToBag={handleAddToBag}
               onBookNow={handleBookNow}
               onTryLive={(p) => setTryOnProduct(p)}
-              onSelectCategory={(cat, search) => {
-                setSelectedCategory(cat as any);
-                if (search) setSearchQuery(search);
-                else setSearchQuery('');
-              }}
-              onNavigatePage={(p: string) => navigateToPage(p as NavPageRoute)}
+              onNavigateBestSellers={() => navigateToPage('bestsellers')}
+              onNavigateSale={() => navigateToPage('sale')}
+              onNavigateAbout={() => navigateToPage('about')}
             />
 
-            {/* Front-Page Customer Reviews & Ratings Showcase */}
-            <section
-              id="reviews"
-              className="scroll-mt-16 bg-[#FFFFFF] border-b border-[#DDD8CF] px-6 sm:px-8 lg:px-12 py-12 lg:py-16"
+            {/* Feedback submission form — kept mounted so live Firestore reviews always populate Patron Stories */}
+            <div
+              id="write-review"
+              className={
+                writeReviewOpen
+                  ? 'scroll-mt-20 bg-[#F8F6F1] border-t border-[#DDD8CF]/75 py-12 lg:py-16'
+                  : 'hidden'
+              }
             >
-              <div className="max-w-7xl mx-auto">
-                <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 pb-8 border-b border-[#DDD8CF]">
-                  <div className="space-y-2 max-w-2xl">
-                    <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B]">
-                      {reviewsSummary.isSampleShowcase
-                        ? 'our customers - our pride'
-                        : 'Verified Voices'}
-                    </p>
-                    <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-tight">
-                      Customer Reviews &amp; Ratings
-                    </h2>
-                    <p className="text-sm text-[#5A554E] leading-relaxed">
-                      {reviewsSummary.isSampleShowcase
-                        ? 'Every timeless piece we craft is inspired by the grace, confidence, and beauty of the extraordinary women who wear it—making our customers our greatest pride.'
-                        : 'Honest feedback from collectors wearing handcrafted Bawa & Co. jhumkas across India.'}
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-4 shrink-0">
-                    {reviewsSummary.totalCount > 0 && !reviewsSummary.isSampleShowcase && (
-                      <div className="flex items-center gap-3 pr-4 sm:border-r border-[#DDD8CF]">
-                        <span className="font-serif text-4xl text-[#141311] leading-none tabular-nums">
-                          {reviewsSummary.averageRating.toFixed(1)}
-                        </span>
-                        <div>
-                          <div className="flex items-center gap-0.5" aria-hidden="true">
-                            {[1, 2, 3, 4, 5].map((n) => (
-                              <Star
-                                key={n}
-                                className={`w-3.5 h-3.5 ${
-                                  n <= Math.round(reviewsSummary.averageRating)
-                                    ? 'fill-[#D4AF37] text-[#D4AF37]'
-                                    : 'text-[#DDD8CF]'
-                                }`}
-                              />
-                            ))}
-                          </div>
-                          <p className="text-[11px] text-[#5A554E] mt-1 tabular-nums">
-                            {reviewsSummary.totalCount}{' '}
-                            {reviewsSummary.totalCount === 1 ? 'review' : 'reviews'}
-                            {reviewsSummary.verifiedCount > 0
-                              ? ` · ${reviewsSummary.verifiedCount} verified`
-                              : ''}
-                          </p>
-                        </div>
-                      </div>
-                    )}
-
-                    {(reviewsSummary.allReviews.length > 3 || showAllReviews) && (
-                      <button
-                        type="button"
-                        onClick={() => setShowAllReviews((prev) => !prev)}
-                        className="min-h-[44px] px-5 py-2.5 bg-[#141311] text-[#F8F6F1] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#8A6D3B] transition-colors whitespace-nowrap"
-                      >
-                        {showAllReviews ? 'Show Less Reviews' : 'Read All Reviews'}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => navigateToSection('write-review')}
-                      className="min-h-[44px] px-5 py-2.5 border border-[#141311] text-[#141311] text-xs uppercase tracking-[0.08em] font-medium hover:bg-[#F8F6F1] transition-colors whitespace-nowrap"
-                    >
-                      Write a Review
-                    </button>
-                  </div>
-                </div>
-
-                {(() => {
-                  const visibleFrontReviews =
-                    showAllReviews && reviewsSummary.allReviews.length > 0
-                      ? reviewsSummary.allReviews
-                      : reviewsSummary.highlights;
-
-                  return visibleFrontReviews.length > 0 ? (
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-8">
-                      {visibleFrontReviews.map((item) => (
-                        <article
-                          key={`home-rev-${item.id}`}
-                          className="bg-[#F8F6F1] border border-[#DDD8CF] p-6 flex flex-col justify-between gap-4"
-                        >
-                          <div className="space-y-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <div
-                                className="flex items-center gap-0.5"
-                                aria-label={`${item.rating} out of 5 stars`}
-                              >
-                                {[1, 2, 3, 4, 5].map((n) => (
-                                  <Star
-                                    key={n}
-                                    className={`w-3.5 h-3.5 ${
-                                      n <= Math.round(item.rating)
-                                        ? 'fill-[#D4AF37] text-[#D4AF37]'
-                                        : 'text-[#DDD8CF]'
-                                    }`}
-                                  />
-                                ))}
-                              </div>
-                              {item.verifiedBuyer ? (
-                                <span className="inline-flex items-center gap-1 text-[10px] uppercase tracking-[0.08em] text-[#2B5D3A] font-medium">
-                                  <BadgeCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                                  Verified
-                                </span>
-                              ) : item.isSamplePreview ? (
-                                <span className="text-[10px] uppercase tracking-[0.06em] px-1.5 py-0.5 border border-[#D4AF37] bg-[#FDF8EC] text-[#8A6D3B] font-medium">
-                                  user stories
-                                </span>
-                              ) : null}
-                            </div>
-                            {item.title && (
-                              <h3 className="font-serif text-lg text-[#141311] leading-snug">
-                                {item.title}
-                              </h3>
-                            )}
-                            <p
-                              className={`text-xs sm:text-sm text-[#5A554E] leading-relaxed ${
-                                showAllReviews ? '' : 'line-clamp-4'
-                              }`}
-                            >
-                              “{item.comment}”
-                            </p>
-                          </div>
-                          <div className="pt-3 border-t border-[#DDD8CF] text-[11px] text-[#5A554E] flex items-center justify-between gap-2">
-                            <span className="font-medium text-[#141311] truncate">
-                              {item.authorName}
-                              {item.city ? ` · ${item.city}` : ''}
-                            </span>
-                            <span className="truncate max-w-[140px]">{item.productName}</span>
-                          </div>
-                        </article>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="pt-8 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-sm text-[#5A554E]">
-                      <p>
-                        {reviewsSummary.loading
-                          ? 'Loading customer reviews…'
-                          : 'Every rating and Verified Buyer badge here comes strictly from real Bawa & Co. orders. Share your experience after delivery.'}
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => navigateToSection('write-review')}
-                        className="inline-flex items-center gap-1.5 text-xs uppercase tracking-[0.08em] font-medium text-[#141311] border-b border-[#8A6D3B] pb-0.5 hover:text-[#8A6D3B] transition-colors shrink-0 self-start sm:self-auto"
-                      >
-                        Verify order &amp; post first review
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </button>
-                    </div>
-                  );
-                })()}
-              </div>
-            </section>
-
-            {/* 3. Asymmetric Editorial Diptych Spotlight */}
-            <section className="max-w-7xl mx-auto px-6 sm:px-8 lg:px-12 py-20 lg:py-28">
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
-                <ScrollReveal direction="left" className="lg:col-span-7">
-                  <button
-                    type="button"
-                    onClick={() => navigateToPage('bestsellers')}
-                    className="group block w-full text-left"
-                  >
-                    <div className="aspect-[16/10] bg-[#141311] overflow-hidden mb-5">
-                      <ResilientImage
-                        src={EDITORIAL_ATELIER_SRC}
-                        alt="Bawa & Co. atelier workbench with gold jhumka domes, loose seed pearls, and uncut polki stones"
-                        fallbackLabel="Best Sellers"
-                        className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
-                      />
-                    </div>
-                    <p className="text-xs tracking-[0.12em] text-[#8A6D3B] mb-1.5">
-                      Curated Chapter One
-                    </p>
-                    <div className="flex items-end justify-between gap-4">
-                      <div>
-                        <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-tight">
-                          Signature Best Sellers
-                        </h2>
-                        <p className="text-sm text-[#5A554E] mt-2 max-w-md leading-relaxed">
-                          Sculpted silhouettes requested season after season for weddings and heirloom gifting.
-                        </p>
-                      </div>
-                      <span className="inline-flex items-center gap-1.5 text-xs tracking-[0.06em] font-medium text-[#141311] border-b border-[#141311] pb-1 group-hover:text-[#8A6D3B] group-hover:border-[#8A6D3B] transition-colors whitespace-nowrap shrink-0">
-                        View All
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      </span>
-                    </div>
-                  </button>
-                </ScrollReveal>
-
-                {featuredSaleHighlight && (
-                  <ScrollReveal
-                    direction="right"
-                    delayMs={100}
-                    className="lg:col-span-5 lg:pt-12"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => navigateToPage('sale')}
-                      className="group block w-full text-left"
-                    >
-                      <div className="aspect-[4/5] bg-[#EFEDE7] overflow-hidden mb-5">
-                        <ResilientImage
-                          src={featuredSaleHighlight.image}
-                          alt={featuredSaleHighlight.name}
-                          fallbackLabel="Seasonal Value Edit"
-                          className="w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
-                        />
-                      </div>
-                      <p className="text-xs tracking-[0.12em] text-[#8A6D3B] mb-1.5">
-                        Curated Chapter Two
-                      </p>
-                      <div className="flex items-end justify-between gap-4">
-                        <div>
-                          <h2 className="font-serif text-3xl text-[#141311] leading-tight">
-                            The Sale &amp; Value Edit
-                          </h2>
-                          <p className="text-sm text-[#5A554E] mt-2 leading-relaxed">
-                            Limited-run finishes and direct atelier value pairs.
-                          </p>
-                        </div>
-                        <ArrowRight
-                          className="w-4 h-4 text-[#141311] group-hover:text-[#8A6D3B] group-hover:translate-x-1 transition-all shrink-0 mb-1"
-                          aria-hidden="true"
-                        />
-                      </div>
-                    </button>
-                  </ScrollReveal>
-                )}
-              </div>
-            </section>
-
-            {/* 4. Full Collection Catalogue Plates */}
-            <section
-              id="collection"
-              className="scroll-mt-16 py-20 lg:py-24 px-6 sm:px-8 lg:px-12 border-t border-[#DDD8CF] bg-[#FFFFFF]"
-            >
-              <div className="max-w-7xl mx-auto">
-                <div className="flex flex-col gap-6 pb-8 mb-12 border-b border-[#DDD8CF]">
-                  <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
-                    <ScrollReveal direction="left">
-                      <div>
-                        <p className="text-xs tracking-[0.12em] text-[#8A6D3B] mb-2">
-                          The Collection
-                        </p>
-                        <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl text-[#141311] leading-tight">
-                          Handcrafted Jhumkas
-                        </h2>
-                      </div>
-                    </ScrollReveal>
-
-                    <ScrollReveal direction="right" delayMs={80}>
-                      <div
-                        role="tablist"
-                        aria-label="Filter jhumkas by style"
-                        className="flex flex-wrap gap-x-6 gap-y-2"
-                      >
-                        {CATEGORIES.map((category) => {
-                          const active = selectedCategory === category;
-                          return (
-                            <button
-                              key={category}
-                              type="button"
-                              role="tab"
-                              aria-selected={active}
-                              onClick={() => setSelectedCategory(category)}
-                              className={`pb-1.5 text-xs tracking-[0.05em] border-b transition-colors whitespace-nowrap shrink-0 ${
-                                active
-                                  ? 'text-[#141311] font-medium border-[#8A6D3B]'
-                                  : 'text-[#5A554E] border-transparent hover:text-[#141311]'
-                              }`}
-                            >
-                              {category}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </ScrollReveal>
-                  </div>
-
-                  {/* Minimal Hairline Search & Sort */}
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
-                    <div className="relative max-w-xs w-full">
-                      <Search
-                        className="w-3.5 h-3.5 text-[#767067] absolute left-0 top-1/2 -translate-y-1/2"
-                        aria-hidden="true"
-                      />
-                      <input
-                        ref={searchInputRef}
-                        type="search"
-                        value={searchQuery}
-                        onChange={(e) => setSearchQuery(e.target.value)}
-                        placeholder="Search by stone, metal, or style…"
-                        aria-label="Search jhumkas"
-                        className="w-full pl-6 pr-2 py-1.5 bg-transparent border-b border-[#DDD8CF] text-xs text-[#141311] placeholder:text-[#767067] focus:border-[#141311] focus:outline-none"
-                      />
-                    </div>
-                    <div className="flex items-center gap-3 text-xs text-[#5A554E]">
-                      <span className="tabular-nums whitespace-nowrap">
-                        {filteredProducts.length}{' '}
-                        {filteredProducts.length === 1 ? 'design' : 'designs'}
-                      </span>
-                      <select
-                        aria-label="Sort collection"
-                        value={sortBy}
-                        onChange={(e) => setSortBy(e.target.value as SortOption)}
-                        className="py-1.5 pl-2 pr-6 bg-transparent border-b border-[#DDD8CF] text-xs text-[#141311] focus:border-[#141311] focus:outline-none"
-                      >
-                        <option value="featured">Sort: Featured</option>
-                        <option value="price-asc">Price: Low to High</option>
-                        <option value="price-desc">Price: High to Low</option>
-                        <option value="weight-asc">Weight: Light to Heavy</option>
-                        <option value="sale-first">On Sale First</option>
-                      </select>
-                    </div>
-                  </div>
-                </div>
-
-                {filteredProducts.length === 0 ? (
-                  <div className="py-16 text-center space-y-3">
-                    <p className="font-serif text-2xl text-[#141311]">
-                      No designs match “{searchQuery}”
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery('');
-                        setSelectedCategory('All');
-                      }}
-                      className="text-xs tracking-[0.06em] underline underline-offset-4 text-[#141311] hover:text-[#8A6D3B]"
-                    >
-                      Clear search &amp; filters
-                    </button>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-8 gap-y-14">
-                    {filteredProducts.map((product, idx) => {
-                      const chosenFinish =
-                        activeFinishes[product.id] ||
-                        product.finishes[0]?.label ||
-                        'Classic Gold';
-                      const col = idx % 3;
-                      const direction = col === 0 ? 'left' : col === 2 ? 'right' : 'up';
-
-                      return (
-                        <ScrollReveal
-                          key={product.id}
-                          direction={direction}
-                          delayMs={col * 75}
-                          className="h-full"
-                        >
-                          <ProductGridCard
-                            product={product}
-                            chosenFinish={chosenFinish}
-                            wishlisted={wishlistIds.includes(product.id)}
-                            onToggleWishlist={toggleWishlist}
-                            onSelectFinish={handleSelectFinish}
-                            onOpenDetail={setSelectedProduct}
-                            onAddToBag={handleAddToBag}
-                            onBookNow={handleBookNow}
-                            onTryLive={(p) => setTryOnProduct(p)}
-                          />
-                        </ScrollReveal>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            </section>
-
-            {/* 4a. Full Interactive Customer Reviews Section */}
-            <ReviewsSection
-              user={user}
-              products={products}
-              onSignIn={() => void handleSignIn()}
-              onSummaryChange={setReviewsSummary}
-            />
-
-            {/* 4b. Editorial Worn Lookbook Band */}
-            <section className="py-20 lg:py-24 px-6 sm:px-8 lg:px-12 border-t border-[#DDD8CF] bg-[#F8F6F1]">
-              <div className="max-w-7xl mx-auto">
-                <ScrollReveal direction="left" className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-12">
-                  <div>
-                    <p className="text-xs tracking-[0.12em] text-[#8A6D3B] mb-2">
-                      On-Ear Scale Lookbook
-                    </p>
-                    <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] leading-tight">
-                      Worn in Natural Light
-                    </h2>
-                  </div>
-                  <p className="text-xs text-[#5A554E] max-w-xs leading-relaxed">
-                    Select any portrait to inspect weight, drop length, finish options, and keepsake packaging.
-                  </p>
-                </ScrollReveal>
-
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-5 lg:gap-7">
-                  {LOOKBOOK_ENTRIES.map((look, idx) => {
-                    const linkedProduct = products.find((p) => p.id === look.productId);
-                    return (
-                      <ScrollReveal
-                        key={look.id}
-                        direction="up"
-                        delayMs={idx * 70}
-                        className={idx % 2 === 1 ? 'lg:mt-8' : ''}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (linkedProduct) setSelectedProduct(linkedProduct);
-                          }}
-                          className="group block w-full text-left"
-                        >
-                          <div className="aspect-[3/4] bg-[#EFEDE7] overflow-hidden mb-3">
-                            <ResilientImage
-                              src={look.image}
-                              alt={look.subtitle}
-                              fallbackLabel={look.title}
-                              className="w-full h-full object-cover object-top transition-transform duration-700 ease-out group-hover:scale-[1.03]"
-                            />
-                          </div>
-                          <p className="font-serif text-lg text-[#141311] leading-snug group-hover:text-[#8A6D3B] transition-colors">
-                            {look.title}
-                          </p>
-                          <p className="text-[11px] text-[#5A554E] mt-0.5">
-                            {look.subtitle}
-                          </p>
-                        </button>
-                      </ScrollReveal>
-                    );
-                  })}
-                </div>
-              </div>
-            </section>
-
-            {/* 5. Noir Obsidian Maison Atelier Band */}
-            <section
-              id="heritage"
-              className="scroll-mt-16 py-20 lg:py-28 px-6 sm:px-8 lg:px-12 bg-[#141311] text-[#F8F6F1]"
-            >
-              <div className="max-w-7xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
-                <ScrollReveal direction="left" className="lg:col-span-6">
-                  <div className="aspect-[4/3] overflow-hidden border border-white/10">
-                    <ResilientImage
-                      src={BOUTIQUE_BG_SRC}
-                      alt="Bawa & Co. Maison Aurelle salon interior"
-                      fallbackLabel="Maison Aurelle Salon"
-                      className="w-full h-full object-cover"
-                    />
-                  </div>
-                </ScrollReveal>
-
-                <ScrollReveal
-                  direction="right"
-                  delayMs={100}
-                  className="lg:col-span-6 space-y-6 lg:pl-6"
+              <div className="max-w-3xl mx-auto px-6 sm:px-8 flex justify-end mb-2">
+                <button
+                  type="button"
+                  onClick={() => setWriteReviewOpen(false)}
+                  className="inline-flex items-center gap-1.5 text-xs text-[#5A554E] hover:text-[#141311] transition-colors"
                 >
-                  <div className="flex items-center gap-4">
-                    <div className="w-14 h-14 rounded-full overflow-hidden border border-[#8A6D3B]/60 bg-[#F8F6F1] shrink-0">
-                      <ResilientImage
-                        src={BOUTIQUE_LOGO_SRC}
-                        alt="Bawa & Co. emblem"
-                        fallbackLabel="B&C"
-                        className="w-full h-full object-cover scale-[1.06]"
-                      />
-                    </div>
-                    <div>
-                      <p className="font-serif text-xl tracking-[0.04em] text-[#F8F6F1] leading-none">
-                        Bawa &amp; Co.
-                      </p>
-                      <p className="text-[11px] tracking-[0.12em] text-[#C8B99E] mt-1.5">
-                        Maison Aurelle · Hoshiarpur &amp; Gujarat
-                      </p>
-                    </div>
-                  </div>
-
-                  <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl leading-[1.12] tracking-[-0.01em]">
-                    Not just jewellery — handcrafted for moments.
-                  </h2>
-                  <p className="text-sm sm:text-[15px] text-[#D7D2C8] leading-[1.75] max-w-lg">
-                    Rooted in a family tradition of pure hand-crafted Karigari from the late 1990s, every limited-edition Bawa &amp; Co. jhumka is balanced by hand in Gujarat and dispatched from Hoshiarpur to pair effortlessly with your ethnic wardrobe.
-                  </p>
-
-                  <div className="pt-2 flex flex-wrap items-center gap-6 text-xs tracking-[0.05em]">
-                    <button
-                      type="button"
-                      onClick={() => navigateToPage('about')}
-                      className="inline-flex items-center gap-2 text-[#F8F6F1] border-b border-[#8A6D3B] pb-1 hover:text-[#C8B99E] transition-colors"
-                    >
-                      Explore Mission, Vision &amp; Heritage
-                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                    <a
-                      href={`tel:${storeSettings.contactPhone.replace(/\s+/g, '')}`}
-                      className="text-[#D7D2C8] hover:text-white transition-colors tabular-nums"
-                    >
-                      {storeSettings.contactPhone}
-                    </a>
-                    <a
-                      href={INSTAGRAM_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-[#D7D2C8] hover:text-white transition-colors"
-                    >
-                      <Instagram className="w-3.5 h-3.5" aria-hidden="true" />
-                      @bawaandco
-                    </a>
-                    <a
-                      href={LINKEDIN_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 text-[#D7D2C8] hover:text-white transition-colors"
-                    >
-                      <Linkedin className="w-3.5 h-3.5" aria-hidden="true" />
-                      LinkedIn
-                    </a>
-                  </div>
-                </ScrollReveal>
+                  Close form
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
               </div>
-            </section>
+              <ReviewsSection
+                user={user}
+                products={products}
+                onSignIn={() => void handleSignIn()}
+                onSummaryChange={setReviewsSummary}
+              />
+            </div>
           </>
         )}
         </Suspense>
@@ -1943,6 +1662,29 @@ function Storefront() {
           <span>Free insured delivery over ₹1,000 · Server-verified Razorpay checkout</span>
         </div>
       </footer>
+
+      {/* Corner Aurelia Personal Jewellery Assistant */}
+      <AIConciergeWidget
+        open={aiOpen}
+        onToggle={setAiOpen}
+        products={products}
+        prefs={patronPrefs}
+        userName={user?.displayName}
+        onOpenCollection={openCollectionPage}
+        onOpenProduct={(p) => setSelectedProduct(p)}
+        onNavigatePage={(page) => {
+          if (
+            page === 'bestsellers' ||
+            page === 'sale' ||
+            page === 'track-order' ||
+            page === 'about' ||
+            page === 'order' ||
+            page === 'home'
+          ) {
+            navigateToPage(page);
+          }
+        }}
+      />
 
       {/* Subtle Floating WhatsApp Concierge */}
       <a
@@ -2264,12 +2006,10 @@ function Storefront() {
         </button>
         <button
           type="button"
-          onClick={() => {
-            navigateToPage('home');
-            const el = document.getElementById('collection');
-            if (el) el.scrollIntoView({ behavior: 'smooth' });
-          }}
-          className="flex flex-col items-center gap-0.5 text-[10px] uppercase tracking-wider text-[#5A554E]"
+          onClick={() => openCollectionPage('all')}
+          className={`flex flex-col items-center gap-0.5 text-[10px] uppercase tracking-wider ${
+            activePage === 'collection' ? 'text-[#8A6D3B] font-medium' : 'text-[#5A554E]'
+          }`}
         >
           <span className="font-serif text-sm">Shop</span>
         </button>

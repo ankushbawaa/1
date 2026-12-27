@@ -4,6 +4,7 @@ import path from 'node:path';
 import dotenv from 'dotenv';
 import express, { type Request, type Response } from 'express';
 import nodemailer from 'nodemailer';
+import { GoogleGenAI } from '@google/genai';
 import { validateOrderForRazorpay } from './functions/api/payments/razorpay/_validateOrder.ts';
 import {
   renderCustomerEmail,
@@ -2089,6 +2090,253 @@ app.post('/api/email/send', async (req: Request, res: Response) => {
     recipient: to,
     subject: rendered.subject,
   });
+});
+
+// ============================================================================
+// Lunchtime (2:00–3:00 PM IST) Check-In & Concise Festival Wishes Broadcast
+// + Server-Side Gemini AI Styling Concierge (/api/ai/concierge)
+// ============================================================================
+
+const aiRateLog = new Map<string, { count: number; resetAt: number }>();
+
+app.get('/api/email/lunchtime-status', (_req: Request, res: Response) => {
+  const now = new Date();
+  const istParts = new Intl.DateTimeFormat('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  }).format(now);
+  const istHour24 = Number(
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata',
+      hour: '2-digit',
+      hour12: false,
+    }).format(now)
+  );
+  res.json({
+    isLunchtimeWindow: istHour24 === 14,
+    istHour24,
+    istTimeLabel: istParts,
+    windowLabel: '2:00 PM – 3:00 PM IST',
+  });
+});
+
+app.post('/api/email/send-broadcast', async (req: Request, res: Response) => {
+  const authResult = await verifyAdminOrCronAuth(
+    buildWebRequestFromExpress(req),
+    getLoyaltyEnvFromProcess()
+  );
+  if (!authResult.authorized) {
+    res.status(401).json({
+      error: 'Unauthorized: admin sign-in or cron authorization required.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    event?: string;
+    festivalName?: string;
+    recipients?: Array<{ email?: string; name?: string }>;
+    siteUrl?: string;
+    override?: EmailTemplateOverride;
+  };
+
+  const eventKey = String(body.event || '') as ServerEmailEventKey;
+  if (eventKey !== 'lunchtime_checkin' && eventKey !== 'festival_wishes') {
+    res.status(400).json({
+      error: 'Broadcast event must be lunchtime_checkin or festival_wishes.',
+    });
+    return;
+  }
+
+  const rawList = Array.isArray(body.recipients) ? body.recipients.slice(0, 200) : [];
+  const seen = new Set<string>();
+  const recipients: Array<{ email: string; name: string }> = [];
+  for (const r of rawList) {
+    const email = String(r?.email || '').trim().toLowerCase().slice(0, 120);
+    if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || seen.has(email)) continue;
+    seen.add(email);
+    recipients.push({
+      email,
+      name: String(r?.name || 'Valued Patron').trim().slice(0, 60) || 'Valued Patron',
+    });
+  }
+
+  if (recipients.length === 0) {
+    res.status(400).json({ error: 'At least one valid recipient email is required.' });
+    return;
+  }
+
+  const festivalName = String(body.festivalName || 'this joyful festival').trim().slice(0, 48);
+  const siteUrl = String(
+    body.siteUrl || process.env.PUBLIC_APP_URL || process.env.APP_URL || 'https://bawa.co'
+  ).trim();
+  const dateStamp = new Date().toISOString().slice(0, 10);
+
+  let sent = 0;
+  let skipped = 0;
+  let failed = 0;
+  const results: Array<{ email: string; status: string; detail: string }> = [];
+
+  for (const r of recipients) {
+    const rendered = renderCustomerEmail(
+      eventKey,
+      {
+        customerName: r.name,
+        customerEmail: r.email,
+        festivalName,
+        siteUrl,
+      },
+      body.override
+    );
+
+    const slug =
+      eventKey === 'festival_wishes'
+        ? festivalName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 20) || 'fest'
+        : dateStamp;
+
+    const outcome = await sendTransactionalEmail({
+      eventId: `${eventKey}_${slug}_${r.email.replace(/[^a-z0-9]/g, '_')}`,
+      to: r.email,
+      subject: rendered.subject,
+      html: rendered.html,
+      text: rendered.text,
+      tags: [{ name: 'event', value: eventKey }],
+    });
+
+    if (outcome.success || outcome.status === 'accepted') {
+      sent += 1;
+    } else if (outcome.status === 'skipped' || outcome.status === 'not_configured') {
+      skipped += 1;
+    } else {
+      failed += 1;
+    }
+    results.push({ email: r.email, status: outcome.status, detail: outcome.detail });
+  }
+
+  res.json({ sent, skipped, failed, total: recipients.length, results });
+});
+
+app.post('/api/ai/concierge', async (req: Request, res: Response) => {
+  const ip = req.ip || 'local';
+  if (!checkRateLimit(aiRateLog, ip, 25)) {
+    res.status(429).json({
+      error: 'Too many stylist messages right now. Please wait a moment and try again.',
+    });
+    return;
+  }
+
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    res.status(503).json({
+      error: 'AI Concierge needs GEMINI_API_KEY configured on the server.',
+    });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    message?: string;
+    history?: Array<{ role?: string; text?: string }>;
+    context?: {
+      userName?: string;
+      city?: string;
+      language?: string;
+      mood?: string;
+      catalog?: Array<{
+        name?: string;
+        category?: string;
+        price?: number;
+        weightGrams?: number;
+        material?: string;
+        finishes?: string[];
+      }>;
+    };
+  };
+
+  const message = String(body.message || '').trim().slice(0, 800);
+  if (!message) {
+    res.status(400).json({ error: 'Please type a message for the AI Concierge.' });
+    return;
+  }
+
+  const userName = String(body.context?.userName || '').trim().slice(0, 60);
+  const city = String(body.context?.city || 'India').trim().slice(0, 48);
+  const language = String(body.context?.language || 'English / Hinglish').trim().slice(0, 48);
+  const mood = String(body.context?.mood || 'Happy').trim().slice(0, 32);
+  const catalogLines = Array.isArray(body.context?.catalog)
+    ? body.context!.catalog!
+        .slice(0, 18)
+        .map(
+          (p) =>
+            `- ${String(p.name || 'Piece').slice(0, 60)} (${String(p.category || '').slice(0, 30)}, ₹${Number(
+              p.price || 0
+            )}, ${Number(p.weightGrams || 0)}g, finishes: ${(Array.isArray(p.finishes) ? p.finishes : [])
+              .slice(0, 3)
+              .join('/')})`
+        )
+        .join('\n')
+    : '';
+
+  const historyLines = Array.isArray(body.history)
+    ? body.history
+        .slice(-6, -1)
+        .map((m) => `${m.role === 'assistant' ? 'Stylist' : 'Customer'}: ${String(m.text || '').trim().slice(0, 350)}`)
+        .filter((line) => line.length > 10)
+        .join('\n')
+    : '';
+
+  const systemInstruction = [
+    'You are AURELIA, the warm, intelligent, fashionable, and approachable personal jewellery stylist at Bawa & Co.',
+    'Personality & Voice:',
+    '- Speak naturally like a trusted personal stylist and friend — graceful, confident, warm, and genuinely attentive. Never sound robotic, scripted, or overly formal.',
+    '- Do not use marketing slogans about being AI or label yourself as a bot.',
+    '- Help patrons discover the right jhumkas and collections, match jewellery to outfits and occasions (weddings, sangeet, Anand Karaj, office, gifting), explain materials/weight/care, and guide them smoothly with payments, shipping, and order tracking.',
+    'Brand Knowledge:',
+    '- Handmade, personalized, and customizable jhumkas crafted in small batches by skilled artisans. Studio headquarters in Hoshiarpur, Punjab (PIN 146001) with workshops in Gujarat.',
+    '- Collections: Polki Kundan, Antique Temple Gold, Rose Meenakari, Pearl Drops, Oxidized Silver, Festive Edit, Best Sellers, and Offers & Sale.',
+    '- Shipping & Payments: Free insured BlueDart delivery on orders ₹1,000 and above across India (flat ₹100 below ₹1,000). Supports Razorpay prepaid (UPI, cards, net banking) and Cash on Delivery.',
+    '- Customization & Support: Custom bead colours, pearl drops, finish tweaks, and gifting notes can be arranged via Order Booking or WhatsApp (+91 7696667410).',
+    `Patron Context: Name=${userName || 'Guest'}, Location=${city}, Preferred Language/Vibe=${language}, Mood=${mood}.`,
+    'Reply concisely (2–5 crisp sentences or short clean picks), matching the patron’s natural language warmth (polished Punjabi warmth for Hoshiarpur/Punjab, natural English or Hinglish as appropriate). Mention exact piece names from the catalogue when relevant so they can tap directly to view them. Never invent fake prices, policies, or order IDs.',
+    catalogLines ? `Current Catalogue:\n${catalogLines}` : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const promptInput = historyLines
+    ? `Recent conversation:\n${historyLines}\n\nCustomer now asks: ${message}`
+    : message;
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 20000 },
+    });
+    const interaction = await ai.interactions.create({
+      model: 'gemini-helium',
+      system_instruction: systemInstruction,
+      input: promptInput,
+      store: false,
+    });
+    const reply = String(interaction.output_text || '').trim();
+    if (!reply) {
+      res.status(502).json({
+        error: 'AI Concierge returned an empty response. Please try asking another way.',
+      });
+      return;
+    }
+    res.json({ reply });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message.slice(0, 220) : 'Gemini service error.';
+    const isTimeout = /timeout|aborted|deadline/i.test(detail);
+    console.error('[AI Concierge] error:', detail);
+    res.status(isTimeout ? 504 : 502).json({
+      error: isTimeout
+        ? 'AI Concierge took too long to respond. Please try again in a moment.'
+        : 'AI Concierge could not respond right now. Please try again in a moment.',
+    });
+  }
 });
 
 // ============================================================================

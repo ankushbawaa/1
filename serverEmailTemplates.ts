@@ -20,6 +20,8 @@ export type ServerEmailEventKey =
   | 'feedback_followup'
   | 'review_request'
   | 'review_reminder'
+  | 'lunchtime_checkin'
+  | 'festival_wishes'
   | 'test_ping';
 
 export interface EmailTemplateVars {
@@ -49,6 +51,7 @@ export interface EmailTemplateVars {
   supportEmail?: string;
   supportPhone?: string;
   unsubscribeNote?: string;
+  festivalName?: string;
 }
 
 export interface EmailTemplateOverride {
@@ -141,6 +144,7 @@ interface NormalizedVars {
   supportPhone: string;
   logoUrl: string;
   unsubscribeNote: string;
+  festivalName: string;
 }
 
 function interpolateText(template: string, vars: NormalizedVars): string {
@@ -171,6 +175,7 @@ function interpolateText(template: string, vars: NormalizedVars): string {
     feedbackUrl: vars.feedbackUrl,
     reviewUrl: vars.reviewUrl,
     rewardNote: vars.rewardNote,
+    festivalName: vars.festivalName,
   };
   return template.replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_match, key: string) =>
     Object.prototype.hasOwnProperty.call(map, key) ? map[key] : ''
@@ -473,6 +478,46 @@ const DEFAULT_TEMPLATES: Record<ServerEmailEventKey, TemplateDefinition> = {
       ].filter((r) => Boolean(r.value)),
     isOptionalMarketing: true,
   },
+  lunchtime_checkin: {
+    kicker: '2–3 PM Afternoon Pause',
+    heading: 'Lunch Break, Thoda Sukoon',
+    defaultSubject: 'Hope your day feels good, {{customerName}} — a calm lunch break note',
+    defaultBody: [
+      'Hi {{customerName}},',
+      '',
+      'How are you feeling today? Taking a short pause between 2 and 3 PM always helps reset the mood.',
+      '',
+      'If you have two quiet minutes over lunch, feel free to scroll through our newest personalized, customizable handmade jhumkas — crafted 100% by women artisans across Punjab and Gujarat.',
+      '',
+      'No rush, just sending warmth your way.',
+      '',
+      'Warmly,',
+      'Team Bawa & Co.',
+      'Maison Aurelle',
+    ].join('\n'),
+    ctaLabel: 'Browse Over Lunch',
+    ctaUrlKey: 'siteUrl',
+    isOptionalMarketing: true,
+  },
+  festival_wishes: {
+    kicker: 'Festive Greetings',
+    heading: 'Warm {{festivalName}} Wishes',
+    defaultSubject: 'Happy {{festivalName}} from Ankush Kumar Bawa — Bawa & Co.',
+    defaultBody: [
+      'Dear {{customerName}},',
+      '',
+      'Wishing you and your family a joyful, bright, and peaceful {{festivalName}}.',
+      '',
+      'Thank you for celebrating traditions with us and supporting 100% women-led handmade craft.',
+      '',
+      'Warm regards,',
+      'Ankush Kumar Bawa',
+      'CEO, Bawa & Co.',
+    ].join('\n'),
+    ctaLabel: 'Explore Festive Edit',
+    ctaUrlKey: 'siteUrl',
+    isOptionalMarketing: true,
+  },
   test_ping: {
     kicker: 'Configuration Test',
     heading: 'Bawa & Co. Email Service Verified',
@@ -549,8 +594,9 @@ export function renderCustomerEmail(
     unsubscribeNote:
       String(rawVars.unsubscribeNote || '').trim() ||
       (def.isOptionalMarketing
-        ? 'You received this optional feedback invitation following a recent delivery. Reply to opt out of future follow-up notes.'
+        ? 'You received this optional Bawa & Co. note as a valued patron. Reply to opt out of future check-ins or festive wishes.'
         : 'This is a transactional service email regarding your Bawa & Co. account or order.'),
+    festivalName: String(rawVars.festivalName || 'Festive Season').trim().slice(0, 60),
   };
 
   const subjectRaw = override?.subject?.trim() || def.defaultSubject;
@@ -656,7 +702,7 @@ export function renderCustomerEmail(
           <tr>
             <td class="email-pad" style="padding:36px 40px 28px;background-color:#FFFFFF;">
               <p style="margin:0 0 8px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:10px;letter-spacing:0.24em;text-transform:uppercase;color:#8A6D3B;text-align:center;">${escapeEmailHtml(def.kicker)}</p>
-              <h1 class="email-title" style="margin:0 0 22px;font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.25;font-weight:normal;color:#5C1D24;text-align:center;">${escapeEmailHtml(def.heading)}</h1>
+              <h1 class="email-title" style="margin:0 0 22px;font-family:Georgia,'Times New Roman',serif;font-size:28px;line-height:1.25;font-weight:normal;color:#5C1D24;text-align:center;">${escapeEmailHtml(interpolateText(def.heading, normalized))}</h1>
               <div style="width:48px;height:1px;background-color:#8A6D3B;margin:0 auto 24px;"></div>
               ${paragraphsHtml}
               ${detailsBoxHtml}
@@ -712,7 +758,7 @@ export function renderCustomerEmail(
     'Elegance in Every Detail',
     '----------------------------------------',
     '',
-    def.heading.toUpperCase(),
+    interpolateText(def.heading, normalized).toUpperCase(),
     '',
     bodyText,
     detailsPlain,

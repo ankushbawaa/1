@@ -1,8 +1,9 @@
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
-import { Product, formatINR } from '../types';
+import { Product } from '../types';
 import { ProductGridCard } from './ProductGridCard';
 import { ResilientImage } from './ResilientImage';
+import { CollapsibleSection } from './CollapsibleSection';
 import { CURATED_COLLECTIONS, EDITORIAL_HERO_SRC } from '../data/products';
 
 interface AmazonHomeSectionsProps {
@@ -18,6 +19,8 @@ interface AmazonHomeSectionsProps {
   onTryLive?: (product: Product) => void;
   onSelectCategory: (category: string, search?: string) => void;
   onNavigatePage: (page: string) => void;
+  expandAllSignal?: number;
+  collapseAllSignal?: number;
 }
 
 interface PromoCard {
@@ -86,8 +89,54 @@ export function AmazonHomeSections({
   onTryLive,
   onSelectCategory,
   onNavigatePage,
+  expandAllSignal = 0,
+  collapseAllSignal = 0,
 }: AmazonHomeSectionsProps) {
   const scrollContainerRef = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const SECTION_KEYS = [
+    'campaigns',
+    'categories',
+    'trending',
+    'bestsellers',
+    'new_arrivals',
+    'under299',
+    'under499',
+    'festive',
+    'heritage_strip',
+    'recently_viewed',
+    'recommended',
+    'brand_story',
+  ] as const;
+
+  const [openMap, setOpenMap] = useState<Record<string, boolean>>({
+    campaigns: true,
+    categories: false,
+    trending: false,
+    bestsellers: false,
+    new_arrivals: false,
+    under299: false,
+    under499: false,
+    festive: false,
+    heritage_strip: false,
+    recently_viewed: false,
+    recommended: false,
+    brand_story: false,
+  });
+
+  useEffect(() => {
+    if (expandAllSignal === 0) return;
+    setOpenMap(Object.fromEntries(SECTION_KEYS.map((k) => [k, true])));
+  }, [expandAllSignal]);
+
+  useEffect(() => {
+    if (collapseAllSignal === 0) return;
+    setOpenMap(Object.fromEntries(SECTION_KEYS.map((k) => [k, false])));
+  }, [collapseAllSignal]);
+
+  const toggleSection = (key: string) => {
+    setOpenMap((prev) => ({ ...prev, [key]: !prev[key] }));
+  };
 
   const scrollStrip = (key: string, direction: 'left' | 'right') => {
     const el = scrollContainerRef.current[key];
@@ -117,45 +166,42 @@ export function AmazonHomeSections({
     if (items.length === 0) return null;
 
     return (
-      <section className="border-b border-[#DDD8CF] bg-[#FFFFFF] py-10 px-4 sm:px-8 lg:px-12">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex items-end justify-between mb-6">
-            <div>
-              <p className="text-[11px] uppercase tracking-[0.16em] text-[#8A6D3B] mb-1">
-                {subtitle}
-              </p>
-              <h2 className="font-serif text-2xl sm:text-3xl text-[#141311] leading-tight">
-                {title}
-              </h2>
-            </div>
-            <div className="flex items-center gap-3">
-              {viewAllAction && (
-                <button
-                  type="button"
-                  onClick={viewAllAction}
-                  className="text-xs uppercase tracking-[0.08em] font-medium text-[#141311] hover:text-[#8A6D3B] underline underline-offset-4 decoration-[#8A6D3B]/40 transition-colors whitespace-nowrap"
-                >
-                  View All ({items.length})
-                </button>
-              )}
-              <div className="hidden sm:flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => scrollStrip(key, 'left')}
-                  aria-label={`Scroll ${title} left`}
-                  className="w-9 h-9 flex items-center justify-center border border-[#DDD8CF] bg-[#F8F6F1] text-[#141311] hover:bg-[#EFEDE7] transition-colors"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => scrollStrip(key, 'right')}
-                  aria-label={`Scroll ${title} right`}
-                  className="w-9 h-9 flex items-center justify-center border border-[#DDD8CF] bg-[#F8F6F1] text-[#141311] hover:bg-[#EFEDE7] transition-colors"
-                >
-                  <ArrowRight className="w-4 h-4" />
-                </button>
-              </div>
+      <CollapsibleSection
+        eyebrow={subtitle}
+        title={title}
+        summary={`${items.length} pieces`}
+        open={Boolean(openMap[key])}
+        onToggle={() => toggleSection(key)}
+        variant="chalk"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-12 pt-1">
+          <div className="flex items-center justify-end gap-3 mb-4">
+            {viewAllAction && (
+              <button
+                type="button"
+                onClick={viewAllAction}
+                className="text-xs uppercase tracking-[0.08em] font-medium text-[#141311] hover:text-[#8A6D3B] underline underline-offset-4 decoration-[#8A6D3B]/40 transition-colors whitespace-nowrap"
+              >
+                View All ({items.length})
+              </button>
+            )}
+            <div className="hidden sm:flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => scrollStrip(key, 'left')}
+                aria-label={`Scroll ${title} left`}
+                className="w-9 h-9 flex items-center justify-center border border-[#DDD8CF] bg-[#F8F6F1] text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+              >
+                <ArrowLeft className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollStrip(key, 'right')}
+                aria-label={`Scroll ${title} right`}
+                className="w-9 h-9 flex items-center justify-center border border-[#DDD8CF] bg-[#F8F6F1] text-[#141311] hover:bg-[#EFEDE7] transition-colors"
+              >
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
@@ -189,26 +235,45 @@ export function AmazonHomeSections({
             })}
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
     );
   };
 
   return (
     <div className="space-y-0">
-      {/* 1. Amazon-Style Promotional Banner Carousel / Cards */}
-      <section className="bg-[#F8F6F1] border-b border-[#DDD8CF] py-8 px-4 sm:px-8 lg:px-12">
-        <div className="max-w-7xl mx-auto">
-          <div className="flex items-center justify-between mb-5">
-            <div>
-              <p className="text-[11px] uppercase tracking-[0.18em] text-[#8A6D3B] mb-1">
-                Curated Editorial Spotlights
-              </p>
-              <h2 className="font-serif text-2xl sm:text-3xl text-[#141311]">
-                Featured Campaigns &amp; Collections
-              </h2>
-            </div>
-          </div>
+      {/* Competitive Advantage Banner — 100% Women-Led Customizable Handmade Jhumkas */}
+      <div className="bg-[#141311] text-[#F8F6F1] border-b border-[#8A6D3B]/40 px-4 sm:px-8 lg:px-12 py-3.5">
+        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-center sm:text-left">
+          <p className="text-[11px] sm:text-xs tracking-[0.06em]">
+            <span className="text-[#C8B99E] uppercase tracking-[0.16em] font-medium mr-2">
+              Our Promise
+            </span>
+            Personalized, customizable, handmade jhumkas — powered by{' '}
+            <strong className="font-semibold text-[#F8F6F1]">
+              100% women-sector artisan manpower
+            </strong>
+            .
+          </p>
+          <button
+            type="button"
+            onClick={() => onNavigatePage('about')}
+            className="text-[10px] uppercase tracking-[0.14em] text-[#C8B99E] hover:text-white underline underline-offset-4 whitespace-nowrap shrink-0 self-center sm:self-auto"
+          >
+            Women Empowerment Story
+          </button>
+        </div>
+      </div>
 
+      {/* 1. Promotional Banner Carousel / Cards (Collapsible) */}
+      <CollapsibleSection
+        eyebrow="Curated Editorial Spotlights"
+        title="Featured Campaigns & Collections"
+        summary={`${PROMO_CARDS.length} collections`}
+        open={Boolean(openMap.campaigns)}
+        onToggle={() => toggleSection('campaigns')}
+        variant="alabaster"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-12">
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {PROMO_CARDS.map((card, idx) => (
               <div
@@ -256,22 +321,21 @@ export function AmazonHomeSections({
             ))}
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
 
-      {/* 2. Shop by Category Tiles */}
-      <section className="bg-[#FFFFFF] border-b border-[#DDD8CF] py-16 px-4 sm:px-8 lg:px-12">
-        <div className="max-w-7xl mx-auto">
-          <div className="text-center max-w-2xl mx-auto mb-12">
-            <p className="text-[11px] uppercase tracking-[0.2em] text-[#8A6D3B] mb-2">
-              Traditional Craft Families
-            </p>
-            <h2 className="font-serif text-3xl sm:text-4xl text-[#141311] mb-3">
-              Shop by Category
-            </h2>
-            <p className="text-sm text-[#5A554E] leading-relaxed">
-              Explore authentic handcrafted Indian artificial jewellery categorised by regional artistry and material fineness.
-            </p>
-          </div>
+      {/* 2. Shop by Category Tiles (Collapsible) */}
+      <CollapsibleSection
+        eyebrow="Traditional Craft Families"
+        title="Shop by Category"
+        summary={`${CURATED_COLLECTIONS.length} categories`}
+        open={Boolean(openMap.categories)}
+        onToggle={() => toggleSection('categories')}
+        variant="chalk"
+      >
+        <div className="max-w-7xl mx-auto px-4 sm:px-8 lg:px-12">
+          <p className="text-sm text-[#5A554E] leading-relaxed max-w-2xl mb-8">
+            Explore authentic handcrafted Indian artificial jewellery categorised by regional artistry and material fineness.
+          </p>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 sm:gap-6">
             {CURATED_COLLECTIONS.map((col) => (
@@ -300,7 +364,7 @@ export function AmazonHomeSections({
             ))}
           </div>
         </div>
-      </section>
+      </CollapsibleSection>
 
       {/* 3. Amazon-Style Discovery Strips */}
       {renderProductStrip('trending', 'Trending Now in Indian Jewellery', 'Curated Popularity', trendingProducts, () => {
@@ -352,28 +416,32 @@ export function AmazonHomeSections({
         if (el) el.scrollIntoView({ behavior: 'smooth' });
       })}
 
-      {/* Brand Story Section */}
-      <section className="bg-[#141311] text-[#F8F6F1] py-20 lg:py-28 px-6 sm:px-8 lg:px-12 text-center">
-        <div className="max-w-3xl mx-auto">
-          <Sparkles className="w-8 h-8 text-[#8A6D3B] mx-auto mb-6" />
-          <p className="text-xs uppercase tracking-[0.25em] text-[#8A6D3B] mb-4">
-            The Maison Aurelle Philosophy
-          </p>
-          <h2 className="font-serif text-3xl sm:text-5xl text-[#F8F6F1] leading-tight mb-8">
+      {/* Brand Story Section (Collapsible) */}
+      <CollapsibleSection
+        eyebrow="The Maison Aurelle Philosophy"
+        title="100% Women-Led Artisan Craft"
+        summary="Personalized & customizable handmade jhumkas"
+        open={Boolean(openMap.brand_story)}
+        onToggle={() => toggleSection('brand_story')}
+        variant="noir"
+      >
+        <div className="max-w-3xl mx-auto px-6 sm:px-8 lg:px-12 pt-4 text-center">
+          <Sparkles className="w-8 h-8 text-[#8A6D3B] mx-auto mb-5" />
+          <h3 className="font-serif text-3xl sm:text-4xl text-[#F8F6F1] leading-tight mb-6">
             &ldquo;Tradition Is Not Meant To Be Forgotten. It Is Meant To Be Lived.&rdquo;
-          </h2>
-          <p className="text-sm sm:text-base text-[#D0CBC1] leading-relaxed mb-10 max-w-2xl mx-auto">
-            Bawa &amp; Co. brings back the timeless beauty of traditional Indian craftsmanship through handcrafted jhumkas, celebrating human artistry, cultural heritage, and lifelong memories. Every piece is wired by hand in small artisan batches with uncompromising attention to detail.
+          </h3>
+          <p className="text-sm sm:text-base text-[#D0CBC1] leading-relaxed mb-8 max-w-2xl mx-auto">
+            Bawa &amp; Co. stands apart through personalized, customizable, handmade jhumkas where 100% of our artisan manpower is from the women sector. Women empowerment is our core motive — every piece is wired by hand in small artisan batches with uncompromising care.
           </p>
           <button
             type="button"
             onClick={() => onNavigatePage('about')}
-            className="min-h-[46px] inline-flex items-center px-8 py-3 bg-[#8A6D3B] text-[#F8F6F1] text-xs uppercase tracking-[0.12em] font-medium hover:bg-[#9B7D48] transition-colors whitespace-nowrap"
+            className="min-h-[44px] inline-flex items-center px-8 py-3 bg-[#8A6D3B] text-[#F8F6F1] text-xs uppercase tracking-[0.12em] font-medium hover:bg-[#9B7D48] transition-colors whitespace-nowrap"
           >
             Read Our Full Story
           </button>
         </div>
-      </section>
+      </CollapsibleSection>
     </div>
   );
 }

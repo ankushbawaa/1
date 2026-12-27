@@ -118,3 +118,277 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================================
+ * AURELIA Signature Mascot Subtle Animations (GPU-composited)
+ * ============================================================================ */
+@keyframes aureliaFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+@keyframes aureliaGlow {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(200, 168, 107, 0.35), 0 8px 24px rgba(20, 19, 17, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(200, 168, 107, 0.08), 0 12px 28px rgba(92, 29, 36, 0.32);
+  }
+}
+
+@keyframes aureliaTwinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.8);
+  }
+  50% {
+    opacity: 0.95;
+    transform: scale(1.15);
+  }
+}
+
+.aurelia-float {
+  animation: aureliaFloat 4.2s ease-in-out infinite;
+}
+
+.aurelia-glow {
+  animation: aureliaGlow 3.6s ease-in-out infinite;
+}
+
+.aurelia-twinkle {
+  animation: aureliaTwinkle 2.8s ease-in-out infinite;
+}
+
+.aurelia-twinkle-delayed {
+  animation: aureliaTwinkle 3.4s ease-in-out 1.1s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aurelia-float,
+  .aurelia-glow,
+  .aurelia-twinkle,
+  .aurelia-twinkle-delayed {
+    animation: none !important;
+  }
+}
+
+/* ============================================================================
+ * Day & Night Mode — Luxury Noir Obsidian Dark Theme
+ * Toggled via <html data-theme="dark"> and persisted in localStorage
+ * ============================================================================ */
+html {
+  color-scheme: light;
+}
+
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --color-alabaster: #11100E;
+  --color-chalk: #191714;
+  --color-stone: #23201C;
+  --color-hairline: #342F28;
+  --color-obsidian: #F4EFE6;
+  --color-obsidian-soft: #E5DEC9;
+  --color-ink-muted: #C2B9A8;
+  --color-ink-soft: #9E9484;
+  --color-gold: #C8A86B;
+  --color-gold-hover: #DFC285;
+  background-color: #11100E;
+  color: #F4EFE6;
+}
+
+html[data-theme="dark"] body {
+  background-color: #11100E;
+  color: #F4EFE6;
+}
+
+html[data-theme="dark"] .bg-\[\#F8F6F1\],
+html[data-theme="dark"] .bg-\[\#FAF7F2\],
+html[data-theme="dark"] .bg-\[\#FAF6EE\],
+html[data-theme="dark"] .bg-\[\#FBF8F3\] {
+  background-color: #11100E !important;
+}
+
+html[data-theme="dark"] .bg-\[\#F8F6F1\]\/92,
+html[data-theme="dark"] .bg-\[\#F8F6F1\]\/95,
+html[data-theme="dark"] .bg-\[\#F8F6F1\]\/96,
+html[data-theme="dark"] .bg-\[\#F8F6F1\]\/98 {
+  background-color: rgba(17, 16, 14, 0.95) !important;
+}
+
+html[data-theme="dark"] .bg-\[\#FFFFFF\],
+html[data-theme="dark"] .bg-white {
+  background-color: #191714 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#FFFFFF\]\/70 {
+  background-color: rgba(25, 23, 20, 0.8) !important;
+}
+
+html[data-theme="dark"] .bg-\[\#EFEDE7\] {
+  background-color: #24211D !important;
+}
+
+html[data-theme="dark"] .bg-\[\#EFEDE7\]\/60,
+html[data-theme="dark"] .bg-\[\#EFEDE7\]\/70 {
+  background-color: rgba(36, 33, 29, 0.78) !important;
+}
+
+html[data-theme="dark"] .bg-\[\#FDF8EC\],
+html[data-theme="dark"] .bg-\[\#FDF6E9\],
+html[data-theme="dark"] .bg-\[\#F5EFE2\],
+html[data-theme="dark"] .bg-\[\#FAF6ED\],
+html[data-theme="dark"] .bg-\[\#FCF8EE\],
+html[data-theme="dark"] .bg-\[\#FFF9F2\] {
+  background-color: #272116 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#FCFAF6\],
+html[data-theme="dark"] .bg-\[\#FAF8F4\],
+html[data-theme="dark"] .bg-\[\#F8F2E7\] {
+  background-color: #191714 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#F4EFE6\],
+html[data-theme="dark"] .bg-\[\#F2F1EE\],
+html[data-theme="dark"] .bg-\[\#EAE3D7\] {
+  background-color: #242018 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#F2EEE6\]\/60 {
+  background-color: rgba(25, 23, 20, 0.85) !important;
+}
+
+html[data-theme="dark"] .bg-\[\#F3FAF5\],
+html[data-theme="dark"] .bg-\[\#F2F8F4\],
+html[data-theme="dark"] .bg-\[\#EEF6EE\] {
+  background-color: #14261B !important;
+}
+
+html[data-theme="dark"] .bg-\[\#EEF4F8\] {
+  background-color: #16232D !important;
+}
+
+html[data-theme="dark"] .bg-\[\#FDF5F5\],
+html[data-theme="dark"] .bg-\[\#FDF2F2\] {
+  background-color: #2B1616 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#FAF4F5\] {
+  background-color: #2A191D !important;
+}
+
+html[data-theme="dark"] .bg-\[\#141311\] {
+  background-color: #0B0A09 !important;
+}
+
+html[data-theme="dark"] .border-\[\#DDD8CF\],
+html[data-theme="dark"] .border-\[\#DDD8CF\]\/75,
+html[data-theme="dark"] .border-\[\#DDD8CF\]\/70,
+html[data-theme="dark"] .border-\[\#DDD8CF\]\/60,
+html[data-theme="dark"] .border-\[\#D9CDB8\],
+html[data-theme="dark"] .border-\[\#D9CDB8\]\/70,
+html[data-theme="dark"] .border-\[\#D9CDB8\]\/60,
+html[data-theme="dark"] .border-\[\#EAE3D7\],
+html[data-theme="dark"] .border-\[\#ECE7DE\],
+html[data-theme="dark"] .border-\[\#CFCBC4\],
+html[data-theme="dark"] .border-\[\#E2D9CB\],
+html[data-theme="dark"] .border-\[\#DCD4C7\] {
+  border-color: #342F28 !important;
+}
+
+html[data-theme="dark"] .text-\[\#141311\],
+html[data-theme="dark"] .text-\[\#1D1917\],
+html[data-theme="dark"] .text-\[\#2E2623\],
+html[data-theme="dark"] .text-\[\#3F3B36\],
+html[data-theme="dark"] .text-\[\#5A4223\] {
+  color: #F4EFE6 !important;
+}
+
+html[data-theme="dark"] .text-\[\#5A554E\],
+html[data-theme="dark"] .text-\[\#4A4640\] {
+  color: #C7BEB0 !important;
+}
+
+html[data-theme="dark"] .text-\[\#767067\],
+html[data-theme="dark"] .text-\[\#7A6B5D\] {
+  color: #A49B8C !important;
+}
+
+html[data-theme="dark"] .text-\[\#8A6D3B\] {
+  color: #D2B273 !important;
+}
+
+html[data-theme="dark"] .text-\[\#2B5D3A\] {
+  color: #82C99A !important;
+}
+
+html[data-theme="dark"] .text-\[\#8C2D2D\] {
+  color: #F08A8A !important;
+}
+
+/* Payment Methods Banner logo legibility in Night Mode */
+html[data-theme="dark"] .pm-ink {
+  color: #F4EFE6 !important;
+}
+
+html[data-theme="dark"] .pm-muted {
+  color: #B8AE9E !important;
+}
+
+html[data-theme="dark"] .pm-navy {
+  color: #A9C8F5 !important;
+}
+
+html[data-theme="dark"] .pm-purple {
+  color: #C7A4F5 !important;
+}
+
+html[data-theme="dark"] .pm-razorpay-dark {
+  fill: #E6EFFA !important;
+}
+
+html[data-theme="dark"] .pm-mc-yellow {
+  mix-blend-mode: normal !important;
+  opacity: 0.92;
+}
+
+html[data-theme="dark"] .bg-\[\#141311\] .text-\[\#F8F6F1\],
+html[data-theme="dark"] .bg-\[\#5C1D24\] .text-\[\#F8F6F1\],
+html[data-theme="dark"] .bg-\[\#8A6D3B\] .text-\[\#F8F6F1\],
+html[data-theme="dark"] .text-\[\#F8F6F1\] {
+  color: #F8F6F1 !important;
+}
+
+html[data-theme="dark"] .bg-\[\#D4AF37\],
+html[data-theme="dark"] .bg-\[\#F8F6F1\].text-\[\#141311\] {
+  color: #141311 !important;
+}
+
+html[data-theme="dark"] button.bg-\[\#141311\],
+html[data-theme="dark"] a.bg-\[\#141311\] {
+  background-color: #C8A86B !important;
+  color: #141311 !important;
+}
+
+html[data-theme="dark"] button.bg-\[\#141311\]:hover,
+html[data-theme="dark"] a.bg-\[\#141311\]:hover {
+  background-color: #DFC285 !important;
+}
+
+html[data-theme="dark"] input,
+html[data-theme="dark"] select,
+html[data-theme="dark"] textarea {
+  background-color: #14120F;
+  color: #F4EFE6;
+  border-color: #342F28;
+}
+
+html[data-theme="dark"] input::placeholder,
+html[data-theme="dark"] textarea::placeholder {
+  color: #8E8577;
+}
+

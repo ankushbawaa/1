@@ -1113,7 +1113,9 @@ export type EmailEventKey =
   | 'order_delivered'
   | 'feedback_followup'
   | 'review_request'
-  | 'review_reminder';
+  | 'review_reminder'
+  | 'lunchtime_checkin'
+  | 'festival_wishes';
 
 export type EmailDeliveryStatus =
   | 'queued'
@@ -1218,6 +1220,16 @@ export const EMAIL_EVENT_LABELS: Record<EmailEventKey, { title: string; stageOrd
     title: 'Polite 1-Time Review Reminder',
     stageOrder: 11,
     description: 'Single polite reminder sent once if customer has not yet reviewed their delivered order.',
+  },
+  lunchtime_checkin: {
+    title: 'Lunchtime Check-In (2–3 PM IST)',
+    stageOrder: 12,
+    description: 'Warm, relaxed mid-day note sent between 2 and 3 PM IST inviting patrons to browse.',
+  },
+  festival_wishes: {
+    title: 'Festival Wishes (CEO Ankush Kumar Bawa)',
+    stageOrder: 13,
+    description: 'Precise, short festive greeting signed personally by CEO Ankush Kumar Bawa.',
   },
 };
 
@@ -1419,6 +1431,40 @@ export const DEFAULT_EMAIL_AUTOMATION_SETTINGS: EmailAutomationSettings = {
         'Team Bawa & Co.',
       ].join('\n'),
       ctaLabel: 'Leave Honest Review',
+    },
+    lunchtime_checkin: {
+      enabled: true,
+      subject: 'Hope your day feels good, {{customerName}} — a calm lunch break note',
+      bodyText: [
+        'Hi {{customerName}},',
+        '',
+        'How are you feeling today? Taking a short pause between 2 and 3 PM always helps reset the mood.',
+        '',
+        'If you have two quiet minutes over lunch, feel free to scroll through our newest personalized, customizable handmade jhumkas — crafted 100% by women artisans across Punjab and Gujarat.',
+        '',
+        'No rush, just sending warmth your way.',
+        '',
+        'Warmly,',
+        'Team Bawa & Co.',
+        'Maison Aurelle',
+      ].join('\n'),
+      ctaLabel: 'Browse Over Lunch',
+    },
+    festival_wishes: {
+      enabled: true,
+      subject: 'Happy {{festivalName}} from Ankush Kumar Bawa — Bawa & Co.',
+      bodyText: [
+        'Dear {{customerName}},',
+        '',
+        'Wishing you and your family a joyful, bright, and peaceful {{festivalName}}.',
+        '',
+        'Thank you for celebrating traditions with us and supporting 100% women-led handmade craft.',
+        '',
+        'Warm regards,',
+        'Ankush Kumar Bawa',
+        'CEO, Bawa & Co.',
+      ].join('\n'),
+      ctaLabel: 'Explore Festive Edit',
     },
   },
 };
