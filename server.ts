@@ -2311,31 +2311,126 @@ app.post('/api/ai/concierge', async (req: Request, res: Response) => {
   try {
     const ai = new GoogleGenAI({
       apiKey,
-      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 20000 },
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 12000 },
     });
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      system_instruction: systemInstruction,
-      input: promptInput,
-      store: false,
-    });
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        system_instruction: systemInstruction,
+        input: promptInput,
+        store: false,
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('timeout waiting for Aurelia')), 15000)
+      ),
+    ]);
     const reply = String(interaction.output_text || '').trim();
     if (!reply) {
       res.status(502).json({
-        error: 'AI Concierge returned an empty response. Please try asking another way.',
+        error: 'Aurelia returned an empty note. Please try asking another way.',
       });
       return;
     }
     res.json({ reply });
   } catch (err) {
-    const detail = err instanceof Error ? err.message.slice(0, 220) : 'Gemini service error.';
+    const detail = err instanceof Error ? err.message.slice(0, 260) : 'Gemini service error.';
+    const isRateLimit = /429|rate limit|quota/i.test(detail);
     const isTimeout = /timeout|aborted|deadline/i.test(detail);
-    console.error('[AI Concierge] error:', detail);
-    res.status(isTimeout ? 504 : 502).json({
-      error: isTimeout
-        ? 'AI Concierge took too long to respond. Please try again in a moment.'
-        : 'AI Concierge could not respond right now. Please try again in a moment.',
+    console.error('[Aurelia] error:', detail);
+    res.status(isRateLimit ? 429 : isTimeout ? 504 : 502).json({
+      error: isRateLimit
+        ? 'Aurelia is receiving a lot of messages right now. Please try again in a moment.'
+        : isTimeout
+          ? 'Aurelia took a little too long to reply. Please try sending your message again.'
+          : 'Aurelia could not respond right now. Please try again in a moment.',
     });
+  }
+});
+
+app.post('/api/ai/greeting', async (req: Request, res: Response) => {
+  const ip = req.ip || 'local';
+  if (!checkRateLimit(aiRateLog, ip, 30)) {
+    res.status(429).json({ error: 'Too many greeting refreshes right now.' });
+    return;
+  }
+
+  const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) {
+    res.status(503).json({ error: 'Greeting service unavailable.' });
+    return;
+  }
+
+  const body = (req.body || {}) as {
+    userName?: string;
+    city?: string;
+    language?: string;
+    mood?: string;
+    timeSlot?: string;
+    previousLine?: string;
+  };
+
+  const firstName = String(body.userName || '').trim().split(/\s+/)[0]?.slice(0, 32) || '';
+  const city = String(body.city || 'Hoshiarpur').trim().slice(0, 48);
+  const language = String(body.language || 'Punjabi').trim().slice(0, 48);
+  const mood = String(body.mood || 'Happy').trim().slice(0, 32);
+  const timeSlot = String(body.timeSlot || 'afternoon').trim().slice(0, 16);
+  const previousLine = String(body.previousLine || '').trim().slice(0, 180);
+
+  const systemInstruction = [
+    'You write a single, warm, refined welcome greeting for the top bar of Bawa & Co., a handmade Indian jhumka house rooted in Hoshiarpur, Punjab.',
+    'Return ONLY valid JSON with two short string fields: {"salutation":"...","line":"..."}. No markdown fences, no commentary.',
+    '- salutation: 1 to 3 words in the customer’s regional language (e.g., "Sat Sri Akal" or "Jee Aayan Nu" for Punjabi; "Namaste" for Hindi; "Kem Cho" for Gujarati; "Namaskar" for Marathi; "Nomoshkar" for Bengali; "Vanakkam" for Tamil; "Namaskaram" for Telugu/Malayalam; "Hello" or "Warm welcome" for English). Do NOT include the customer’s name in salutation (the UI appends it).',
+    '- line: ONE natural, elegant sentence (max 16 words) written authentically in their language (Roman script only). For Punjabi, use simple, clean, everyday Punjabi spoken in Hoshiarpur (e.g., "tuhada", "hathan naal bane", "sade") — never mix Hindi or Urdu words and never invent unusual spellings.',
+    '- Naturally reference their city, time of day, or mood in a subtle, graceful way. Never include internal labels like "Afternoon Thought", "Morning Vibe", or "Thought of the Day". Never use quotation marks inside line.',
+  ].join('\n');
+
+  const prompt = [
+    `City: ${city}`,
+    `Language: ${language}`,
+    `Mood: ${mood}`,
+    `Time of day (IST): ${timeSlot}`,
+    firstName ? `Customer first name (do not repeat in salutation): ${firstName}` : '',
+    previousLine ? `Avoid repeating this previous greeting: ${previousLine}` : '',
+    'Generate a fresh, unique greeting JSON now.',
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' }, timeout: 9000 },
+    });
+    const interaction = await Promise.race([
+      ai.interactions.create({
+        model: 'gemini-3.5-flash-lite',
+        system_instruction: systemInstruction,
+        input: prompt,
+        store: false,
+      }),
+      new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error('timeout')), 10000)
+      ),
+    ]);
+    const raw = String(interaction.output_text || '').trim();
+    const cleaned = raw.replace(/^```(?:json)?/i, '').replace(/```$/i, '').trim();
+    const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      res.status(502).json({ error: 'Invalid greeting format.' });
+      return;
+    }
+    const parsed = JSON.parse(jsonMatch[0]) as { salutation?: string; line?: string };
+    const salutation = String(parsed.salutation || '').trim().slice(0, 40);
+    const line = String(parsed.line || '').trim().slice(0, 180);
+    if (!salutation || !line) {
+      res.status(502).json({ error: 'Incomplete greeting generated.' });
+      return;
+    }
+    res.json({ salutation, line, dynamic: true });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message.slice(0, 160) : 'error';
+    console.error('[Greeting] error:', detail);
+    res.status(502).json({ error: 'Could not generate a fresh greeting right now.' });
   }
 });
 

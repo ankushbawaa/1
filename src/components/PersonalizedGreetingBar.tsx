@@ -317,6 +317,19 @@ interface PersonalizedGreetingBarProps {
   onOpenAi: () => void;
 }
 
+const QUICK_CITIES = [
+  'Hoshiarpur',
+  'Amritsar',
+  'Chandigarh',
+  'Delhi',
+  'Jaipur',
+  'Mumbai',
+  'Ahmedabad',
+  'Kolkata',
+  'Bengaluru',
+  'Chennai',
+];
+
 export function PersonalizedGreetingBar({
   userName,
   isSignedIn,
@@ -337,6 +350,13 @@ export function PersonalizedGreetingBar({
   const [editing, setEditing] = useState(false);
   const [cityDraft, setCityDraft] = useState(prefs.city);
   const [dismissedBanner, setDismissedBanner] = useState(false);
+  const [dynamicGreeting, setDynamicGreeting] = useState<{
+    salutation: string;
+    line: string;
+    forKey: string;
+  } | null>(null);
+  const [loadingDynamic, setLoadingDynamic] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   // Trigger a fresh unique greeting every time a user logs in via Google
   useEffect(() => {
@@ -351,6 +371,7 @@ export function PersonalizedGreetingBar({
         }
         return next;
       });
+      setRefreshTick((t) => t + 1);
     }
   }, [isSignedIn, userName]);
 
@@ -359,7 +380,7 @@ export function PersonalizedGreetingBar({
     [prefs.regionKey]
   );
 
-  const greeting = useMemo(() => {
+  const fallbackGreeting = useMemo(() => {
     const slot = detectTimeSlot();
     const lines =
       slot === 'morning'
@@ -370,18 +391,80 @@ export function PersonalizedGreetingBar({
             ? region.eveningLines
             : region.nightLines;
     const salutation = region.salutations[Math.abs(seed) % region.salutations.length];
-    const line = lines[Math.abs(seed * 3 + 1) % lines.length];
-    const firstName = (userName || '').trim().split(/\s+/)[0];
-    const displaySalutation = firstName ? `${salutation}, ${firstName}` : salutation;
+    const baseLine = lines[Math.abs(seed * 3 + 1) % lines.length];
+    const citySuffix =
+      prefs.city && !baseLine.toLowerCase().includes(prefs.city.toLowerCase())
+        ? `${prefs.city} ton — ${baseLine.charAt(0).toLowerCase()}${baseLine.slice(1)}`
+        : baseLine;
     return {
-      salutation: displaySalutation,
-      line,
-      moodNote: MOOD_NOTES[prefs.mood] || '',
+      salutation,
+      line:
+        region.key === 'punjab'
+          ? citySuffix
+          : prefs.city && !baseLine.toLowerCase().includes(prefs.city.toLowerCase())
+            ? `${baseLine} (Curated for ${prefs.city}.)`
+            : baseLine,
     };
-  }, [region, seed, userName, prefs.mood]);
+  }, [region, seed, prefs.city]);
 
-  const handleSaveLocation = () => {
-    const cleanCity = cityDraft.trim() || 'India';
+  const requestKey = `${prefs.city}|${region.key}|${prefs.mood}|${userName || ''}|${refreshTick}`;
+
+  // Fetch a live, unique greeting whenever city, language region, mood, login, or refresh changes
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const loadDynamic = async () => {
+      setLoadingDynamic(true);
+      try {
+        const res = await fetch('/api/ai/greeting', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            userName: userName || '',
+            city: prefs.city,
+            language: region.language,
+            mood: prefs.mood,
+            timeSlot: detectTimeSlot(),
+            previousLine: dynamicGreeting?.line || fallbackGreeting.line,
+          }),
+        });
+        if (!res.ok) return;
+        const data = (await res.json()) as { salutation?: string; line?: string };
+        if (!cancelled && data.salutation && data.line) {
+          setDynamicGreeting({
+            salutation: data.salutation,
+            line: data.line,
+            forKey: requestKey,
+          });
+        }
+      } catch {
+        // Silent fallback keeps the city-aware greeting visible immediately
+      } finally {
+        if (!cancelled) setLoadingDynamic(false);
+      }
+    };
+
+    void loadDynamic();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requestKey]);
+
+  const firstName = (userName || '').trim().split(/\s+/)[0];
+  const activeSalutation =
+    dynamicGreeting?.forKey === requestKey
+      ? dynamicGreeting.salutation
+      : fallbackGreeting.salutation;
+  const activeLine =
+    dynamicGreeting?.forKey === requestKey ? dynamicGreeting.line : fallbackGreeting.line;
+  const displaySalutation = firstName ? `${activeSalutation}, ${firstName}` : activeSalutation;
+
+  const applyCity = (rawCity: string) => {
+    const cleanCity = rawCity.trim() || 'India';
     const nextRegionKey = inferRegionKeyFromCity(cleanCity);
     const matched = REGION_PROFILES.find((r) => r.key === nextRegionKey) || REGION_PROFILES[0];
     const next: PatronPreference = {
@@ -390,6 +473,7 @@ export function PersonalizedGreetingBar({
       regionKey: matched.key,
       language: matched.language,
     };
+    setCityDraft(cleanCity);
     onUpdatePrefs(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -397,6 +481,11 @@ export function PersonalizedGreetingBar({
       // ignore
     }
     setSeed((s) => s + 1);
+    setRefreshTick((t) => t + 1);
+  };
+
+  const handleSaveLocation = () => {
+    applyCity(cityDraft);
     setEditing(false);
   };
 
@@ -414,6 +503,7 @@ export function PersonalizedGreetingBar({
       // ignore
     }
     setSeed((s) => s + 1);
+    setRefreshTick((t) => t + 1);
   };
 
   const handleSelectMood = (mood: string) => {
@@ -425,6 +515,7 @@ export function PersonalizedGreetingBar({
       // ignore
     }
     setSeed((s) => s + 1);
+    setRefreshTick((t) => t + 1);
   };
 
   if (dismissedBanner) {
@@ -438,13 +529,15 @@ export function PersonalizedGreetingBar({
     >
       <div className="max-w-7xl mx-auto">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="min-w-0 flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
+          <div
+            className={`min-w-0 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 transition-opacity duration-300 ${
+              loadingDynamic ? 'opacity-70' : 'opacity-100'
+            }`}
+          >
             <p className="font-serif text-[15px] text-[#141311] shrink-0">
-              {greeting.salutation}
+              {displaySalutation}
             </p>
-            <p className="text-xs text-[#5A554E] leading-relaxed">
-              {greeting.line}
-            </p>
+            <p className="text-xs text-[#5A554E] leading-relaxed">{activeLine}</p>
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -466,12 +559,19 @@ export function PersonalizedGreetingBar({
 
             <button
               type="button"
-              onClick={() => setSeed((s) => s + 1)}
-              title="Next greeting"
-              aria-label="Refresh greeting"
-              className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center text-[#767067] hover:text-[#141311] transition-colors"
+              onClick={() => {
+                setSeed((s) => s + 1);
+                setRefreshTick((t) => t + 1);
+              }}
+              disabled={loadingDynamic}
+              title="Generate fresh greeting"
+              aria-label="Generate fresh greeting"
+              className="min-h-[32px] min-w-[32px] inline-flex items-center justify-center text-[#767067] hover:text-[#141311] transition-colors disabled:opacity-50"
             >
-              <RefreshCw className="w-3 h-3" aria-hidden="true" />
+              <RefreshCw
+                className={`w-3 h-3 ${loadingDynamic ? 'animate-spin text-[#8A6D3B]' : ''}`}
+                aria-hidden="true"
+              />
             </button>
 
             <button
@@ -501,72 +601,98 @@ export function PersonalizedGreetingBar({
         </div>
 
         {editing && (
-          <div className="mt-3 pt-3 border-t border-[#DDD8CF] grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-            <div className="md:col-span-4 space-y-1">
-              <label className="block text-[10px] uppercase tracking-[0.12em] text-[#767067]">
-                Your City / Location
-              </label>
-              <div className="flex gap-1.5">
-                <input
-                  type="text"
-                  value={cityDraft}
-                  onChange={(e) => setCityDraft(e.target.value.slice(0, 48))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleSaveLocation();
-                  }}
-                  placeholder="e.g., Amritsar, Jaipur, Mumbai, Chennai..."
-                  className="flex-1 min-w-0 h-9 px-2.5 bg-[#FFFFFF] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveLocation}
-                  className="h-9 px-3 bg-[#141311] text-[#F8F6F1] text-[10px] uppercase tracking-[0.08em] font-medium hover:bg-[#8A6D3B] transition-colors whitespace-nowrap"
+          <div className="mt-3 pt-3 border-t border-[#DDD8CF] space-y-3">
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div className="md:col-span-4 space-y-1">
+                <label className="block text-[10px] uppercase tracking-[0.12em] text-[#767067]">
+                  Your City / Location
+                </label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={cityDraft}
+                    onChange={(e) => setCityDraft(e.target.value.slice(0, 48))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') handleSaveLocation();
+                    }}
+                    placeholder="e.g., Amritsar, Jaipur, Mumbai, Chennai..."
+                    className="flex-1 min-w-0 h-9 px-2.5 bg-[#FFFFFF] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveLocation}
+                    className="h-9 px-3 bg-[#141311] text-[#F8F6F1] text-[10px] uppercase tracking-[0.08em] font-medium hover:bg-[#8A6D3B] transition-colors whitespace-nowrap"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+
+              <div className="md:col-span-4 space-y-1">
+                <label className="block text-[10px] uppercase tracking-[0.12em] text-[#767067]">
+                  Language Region
+                </label>
+                <select
+                  value={prefs.regionKey}
+                  onChange={(e) => handleSelectRegion(e.target.value)}
+                  className="w-full h-9 px-2.5 bg-[#FFFFFF] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
                 >
-                  Apply
-                </button>
+                  {REGION_PROFILES.map((r) => (
+                    <option key={r.key} value={r.key}>
+                      {r.language} — {r.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="md:col-span-4 space-y-1">
+                <span className="block text-[10px] uppercase tracking-[0.12em] text-[#767067]">
+                  Your Mood Right Now
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {MOOD_OPTIONS.map((mood) => {
+                    const active = prefs.mood === mood;
+                    return (
+                      <button
+                        key={mood}
+                        type="button"
+                        onClick={() => handleSelectMood(mood)}
+                        className={`px-2.5 h-7 text-[11px] border transition-colors ${
+                          active
+                            ? 'bg-[#141311] text-[#F8F6F1] border-[#141311]'
+                            : 'bg-[#FFFFFF] text-[#5A554E] border-[#DDD8CF] hover:border-[#8A6D3B]'
+                        }`}
+                      >
+                        {mood}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
 
-            <div className="md:col-span-4 space-y-1">
-              <label className="block text-[10px] uppercase tracking-[0.12em] text-[#767067]">
-                Language Region
-              </label>
-              <select
-                value={prefs.regionKey}
-                onChange={(e) => handleSelectRegion(e.target.value)}
-                className="w-full h-9 px-2.5 bg-[#FFFFFF] border border-[#DDD8CF] text-xs text-[#141311] focus:border-[#8A6D3B] focus:outline-none"
-              >
-                {REGION_PROFILES.map((r) => (
-                  <option key={r.key} value={r.key}>
-                    {r.language} — {r.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className="md:col-span-4 space-y-1">
-              <span className="block text-[10px] uppercase tracking-[0.12em] text-[#767067]">
-                Your Mood Right Now
+            {/* Quick City Selector */}
+            <div className="flex flex-wrap items-center gap-1.5 pt-1">
+              <span className="text-[10px] uppercase tracking-[0.12em] text-[#767067] mr-1">
+                Quick switch:
               </span>
-              <div className="flex flex-wrap gap-1.5">
-                {MOOD_OPTIONS.map((mood) => {
-                  const active = prefs.mood === mood;
-                  return (
-                    <button
-                      key={mood}
-                      type="button"
-                      onClick={() => handleSelectMood(mood)}
-                      className={`px-2.5 h-7 text-[11px] border transition-colors ${
-                        active
-                          ? 'bg-[#141311] text-[#F8F6F1] border-[#141311]'
-                          : 'bg-[#FFFFFF] text-[#5A554E] border-[#DDD8CF] hover:border-[#8A6D3B]'
-                      }`}
-                    >
-                      {mood}
-                    </button>
-                  );
-                })}
-              </div>
+              {QUICK_CITIES.map((cityName) => {
+                const active = prefs.city.toLowerCase() === cityName.toLowerCase();
+                return (
+                  <button
+                    key={cityName}
+                    type="button"
+                    onClick={() => applyCity(cityName)}
+                    className={`px-2.5 h-6 text-[10.5px] border transition-colors ${
+                      active
+                        ? 'bg-[#8A6D3B] text-[#F8F6F1] border-[#8A6D3B]'
+                        : 'bg-[#FFFFFF] text-[#5A554E] border-[#DDD8CF] hover:border-[#8A6D3B]'
+                    }`}
+                  >
+                    {cityName}
+                  </button>
+                );
+              })}
             </div>
           </div>
         )}

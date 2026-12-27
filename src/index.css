@@ -364,7 +364,8 @@ html[data-theme="dark"] .text-\[\#F8F6F1\] {
 }
 
 html[data-theme="dark"] .bg-\[\#D4AF37\],
-html[data-theme="dark"] .bg-\[\#F8F6F1\].text-\[\#141311\] {
+html[data-theme="dark"] button.bg-\[\#F8F6F1\].text-\[\#141311\],
+html[data-theme="dark"] a.bg-\[\#F8F6F1\].text-\[\#141311\] {
   color: #141311 !important;
 }
 
@@ -382,13 +383,14 @@ html[data-theme="dark"] a.bg-\[\#141311\]:hover {
 html[data-theme="dark"] input,
 html[data-theme="dark"] select,
 html[data-theme="dark"] textarea {
-  background-color: #14120F;
-  color: #F4EFE6;
-  border-color: #342F28;
+  background-color: #14120F !important;
+  color: #F4EFE6 !important;
+  border-color: #342F28 !important;
+  caret-color: #DFC285;
 }
 
 html[data-theme="dark"] input::placeholder,
 html[data-theme="dark"] textarea::placeholder {
-  color: #8E8577;
+  color: #9E9484 !important;
 }
 
