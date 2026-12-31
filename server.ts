@@ -2218,6 +2218,101 @@ app.post('/api/email/send-broadcast', async (req: Request, res: Response) => {
   res.json({ sent, skipped, failed, total: recipients.length, results });
 });
 
+const reverseGeoCache = new Map<
+  string,
+  { expiresAt: number; data: { city: string; state: string; country: string } }
+>();
+
+app.get('/api/location/reverse', async (req: Request, res: Response) => {
+  const ip = req.ip || 'local';
+  if (!checkRateLimit(aiRateLog, ip, 30)) {
+    res.status(429).json({ error: 'Too many location lookups right now.' });
+    return;
+  }
+
+  const lat = Number(req.query.lat);
+  const lon = Number(req.query.lon);
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    lat < -90 ||
+    lat > 90 ||
+    lon < -180 ||
+    lon > 180
+  ) {
+    res.status(400).json({ error: 'Valid latitude and longitude are required.' });
+    return;
+  }
+
+  const cacheKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
+  const cached = reverseGeoCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    res.json({ ...cached.data, cached: true });
+    return;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+      lat.toFixed(4)
+    )}&lon=${encodeURIComponent(lon.toFixed(4))}&zoom=10&addressdetails=1`;
+    const geoRes = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'BawaAndCoStore/1.0 (https://bawaandco.in)',
+        'Accept-Language': 'en',
+      },
+    });
+    if (!geoRes.ok) {
+      res.status(502).json({ error: 'Could not resolve city from coordinates.' });
+      return;
+    }
+    const payload = (await geoRes.json()) as {
+      address?: Record<string, string | undefined>;
+      name?: string;
+    };
+    const addr = payload.address || {};
+    const city = String(
+      addr.city ||
+        addr.town ||
+        addr.village ||
+        addr.municipality ||
+        addr.suburb ||
+        addr.county ||
+        addr.state_district ||
+        addr.state ||
+        payload.name ||
+        ''
+    )
+      .replace(/\s+(Tahsil|Tehsil|District|Municipal Corporation)$/i, '')
+      .trim()
+      .slice(0, 48);
+    const state = String(addr.state || '').trim().slice(0, 48);
+    const country = String(addr.country || '').trim().slice(0, 48);
+
+    if (!city) {
+      res.status(404).json({ error: 'City could not be determined for this location.' });
+      return;
+    }
+
+    const result = { city, state, country };
+    reverseGeoCache.set(cacheKey, {
+      expiresAt: Date.now() + 60 * 60 * 1000,
+      data: result,
+    });
+    if (reverseGeoCache.size > 500) {
+      const oldestKey = reverseGeoCache.keys().next().value;
+      if (oldestKey) reverseGeoCache.delete(oldestKey);
+    }
+    res.json(result);
+  } catch {
+    res.status(504).json({ error: 'Location lookup timed out.' });
+  } finally {
+    clearTimeout(timer);
+  }
+});
+
 app.post('/api/ai/concierge', async (req: Request, res: Response) => {
   const ip = req.ip || 'local';
   if (!checkRateLimit(aiRateLog, ip, 25)) {
@@ -2367,6 +2462,7 @@ app.post('/api/ai/greeting', async (req: Request, res: Response) => {
     mood?: string;
     timeSlot?: string;
     previousLine?: string;
+    purpose?: string;
   };
 
   const firstName = String(body.userName || '').trim().split(/\s+/)[0]?.slice(0, 32) || '';
@@ -2375,23 +2471,38 @@ app.post('/api/ai/greeting', async (req: Request, res: Response) => {
   const mood = String(body.mood || 'Happy').trim().slice(0, 32);
   const timeSlot = String(body.timeSlot || 'afternoon').trim().slice(0, 16);
   const previousLine = String(body.previousLine || '').trim().slice(0, 180);
+  const purpose = body.purpose === 'aurelia_welcome' ? 'aurelia_welcome' : 'bar';
 
-  const systemInstruction = [
-    'You write a single, warm, refined welcome greeting for the top bar of Bawa & Co., a handmade Indian jhumka house rooted in Hoshiarpur, Punjab.',
-    'Return ONLY valid JSON with two short string fields: {"salutation":"...","line":"..."}. No markdown fences, no commentary.',
-    '- salutation: 1 to 3 words in the customer’s regional language (e.g., "Sat Sri Akal" or "Jee Aayan Nu" for Punjabi; "Namaste" for Hindi; "Kem Cho" for Gujarati; "Namaskar" for Marathi; "Nomoshkar" for Bengali; "Vanakkam" for Tamil; "Namaskaram" for Telugu/Malayalam; "Hello" or "Warm welcome" for English). Do NOT include the customer’s name in salutation (the UI appends it).',
-    '- line: ONE natural, elegant sentence (max 16 words) written authentically in their language (Roman script only). For Punjabi, use simple, clean, everyday Punjabi spoken in Hoshiarpur (e.g., "tuhada", "hathan naal bane", "sade") — never mix Hindi or Urdu words and never invent unusual spellings.',
-    '- Naturally reference their city, time of day, or mood in a subtle, graceful way. Never include internal labels like "Afternoon Thought", "Morning Vibe", or "Thought of the Day". Never use quotation marks inside line.',
-  ].join('\n');
+  const systemInstruction =
+    purpose === 'aurelia_welcome'
+      ? [
+          'You write the opening welcome dialogue for AURELIA, the warm, fashionable, approachable personal jewellery companion at Bawa & Co. (a luxury handmade jhumka house rooted in Hoshiarpur, Punjab).',
+          'Return ONLY valid JSON with two string fields: {"salutation":"...","line":"..."}. No markdown fences, no extra text.',
+          '- salutation: A warm 1–3 word regional greeting matching their language/city (e.g., "Sat Sri Akal" for Punjab/Hoshiarpur/Amritsar/Chandigarh/Ludhiana; "Namaste" for Delhi/Jaipur/UP/Rajasthan/MP/Bihar/Haryana; "Kem Cho" for Gujarat/Ahmedabad/Surat; "Namaskar" for Maharashtra/Mumbai/Pune; "Nomoshkar" for West Bengal/Kolkata; "Vanakkam" for Tamil Nadu/Chennai; "Namaskaram" for Telangana/AP/Karnataka/Kerala; "Hello" for other/global).',
+          '- line: 2 short warm sentences (max 34 words total) introducing Aurelia naturally — e.g., mentioning she is Aurelia, their personal jewellery companion at Bawa & Co., weaving in their city subtly and matching their regional warmth (for Punjab, a light natural Punjabi touch or crisp warm English without mixing Hindi/Urdu words). End warmly offering to help find their perfect sparkle or outfit pairing. Never mention AI, bots, or internal labels.',
+        ].join('\n')
+      : [
+          'You write a single, warm, refined welcome greeting for the top bar of Bawa & Co., a handmade Indian jhumka house rooted in Hoshiarpur, Punjab.',
+          'Return ONLY valid JSON with two short string fields: {"salutation":"...","line":"..."}. No markdown fences, no commentary.',
+          '- salutation: 1 to 3 words in the customer’s regional language (e.g., "Sat Sri Akal" or "Jee Aayan Nu" for Punjabi; "Namaste" for Hindi; "Kem Cho" for Gujarati; "Namaskar" for Marathi; "Nomoshkar" for Bengali; "Vanakkam" for Tamil; "Namaskaram" for Telugu/Malayalam; "Hello" or "Warm welcome" for English). Do NOT include the customer’s name in salutation (the UI appends it).',
+          '- line: ONE natural, elegant sentence (max 16 words) written authentically in their language (Roman script only). For Punjabi, use simple, clean, everyday Punjabi spoken in Hoshiarpur (e.g., "tuhada", "hathan naal bane", "sade") — never mix Hindi or Urdu words and never invent unusual spellings.',
+          '- Naturally reference their city, time of day, or mood in a subtle, graceful way. Never include internal labels like "Afternoon Thought", "Morning Vibe", or "Thought of the Day". Never use quotation marks inside line.',
+        ].join('\n');
 
   const prompt = [
     `City: ${city}`,
     `Language: ${language}`,
     `Mood: ${mood}`,
     `Time of day (IST): ${timeSlot}`,
-    firstName ? `Customer first name (do not repeat in salutation): ${firstName}` : '',
+    firstName
+      ? purpose === 'aurelia_welcome'
+        ? `Customer first name (you may greet them warmly by name once): ${firstName}`
+        : `Customer first name (do not repeat in salutation): ${firstName}`
+      : '',
     previousLine ? `Avoid repeating this previous greeting: ${previousLine}` : '',
-    'Generate a fresh, unique greeting JSON now.',
+    purpose === 'aurelia_welcome'
+      ? 'Generate Aurelia’s fresh, location-aware welcome JSON now.'
+      : 'Generate a fresh, unique greeting JSON now.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -2420,8 +2531,10 @@ app.post('/api/ai/greeting', async (req: Request, res: Response) => {
       return;
     }
     const parsed = JSON.parse(jsonMatch[0]) as { salutation?: string; line?: string };
-    const salutation = String(parsed.salutation || '').trim().slice(0, 40);
-    const line = String(parsed.line || '').trim().slice(0, 180);
+    const salutation = String(parsed.salutation || '').trim().slice(0, 48);
+    const line = String(parsed.line || '')
+      .trim()
+      .slice(0, purpose === 'aurelia_welcome' ? 280 : 180);
     if (!salutation || !line) {
       res.status(502).json({ error: 'Incomplete greeting generated.' });
       return;
@@ -3016,10 +3129,36 @@ app.post('/api/reviews/send-collection', async (req: Request, res: Response) => 
 
 async function startServer() {
   if (!isProduction) {
+    process.env.DISABLE_HMR = 'true';
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    // Keep all Vite client exports (updateStyle, injectQuery, createHotContext, ErrorOverlay)
+    // while disabling the WebSocket transport handshake when HMR is disabled in preview iframes.
+    app.get('/@vite/client', async (_req: Request, res: Response, next) => {
+      try {
+        const result = await vite.transformRequest('/@vite/client');
+        if (!result?.code) {
+          next();
+          return;
+        }
+        const patched = result.code
+          .replace(
+            'transport.connect(createHMRHandler(handleMessage));',
+            '/* HMR WebSocket disabled */'
+          )
+          .replace(
+            'else throw new SendBeforeConnectError("send was called before connect");',
+            'else return;'
+          );
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.send(patched);
+      } catch {
+        next();
+      }
     });
     app.use(vite.middlewares);
   } else {

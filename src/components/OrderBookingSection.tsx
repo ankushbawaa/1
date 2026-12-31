@@ -116,12 +116,17 @@ interface OrderBookingSectionProps {
   user: User | null;
   products: Product[];
   cartItems: CartItem[];
+  buyNowItem?: CartItem | null;
   storeSettings: StoreSettings;
   razorpayConfigured: boolean;
   quickBookProductId: string | null;
   quickBookFinish: string | null;
   onSignIn: () => void;
   onClearBag: () => void;
+  onUpdateBuyNowQty?: (delta: number) => void;
+  onClearBuyNow?: (purchased?: boolean) => void;
+  onIncludeBagWithBuyNow?: () => void;
+  onSwitchToBag?: () => void;
   onOpenMyOrders: () => void;
   onBackToShop: () => void;
 }
@@ -150,12 +155,17 @@ export function OrderBookingSection({
   user,
   products,
   cartItems,
+  buyNowItem = null,
   storeSettings,
   razorpayConfigured,
   quickBookProductId,
   quickBookFinish,
   onSignIn,
   onClearBag,
+  onUpdateBuyNowQty,
+  onClearBuyNow,
+  onIncludeBagWithBuyNow,
+  onSwitchToBag,
   onOpenMyOrders,
   onBackToShop,
 }: OrderBookingSectionProps) {
@@ -297,6 +307,26 @@ export function OrderBookingSection({
   }, [user?.uid]);
 
   const activeItems = useMemo(() => {
+    if (buyNowItem) {
+      const match = products.find((p) => p.id === buyNowItem.productId);
+      return [
+        {
+          productId: buyNowItem.productId,
+          productName: buyNowItem.productName,
+          finish: buyNowItem.finish,
+          unitPrice: buyNowItem.unitPrice,
+          quantity: buyNowItem.quantity,
+          hsnCode: match?.hsnCode || gstSettings.defaultHsnCode || '',
+          gstRate: Number(match?.gstRate ?? gstSettings.defaultGstRate ?? 0),
+          ...(buyNowItem.variantId ? { variantId: buyNowItem.variantId } : {}),
+          ...(buyNowItem.variantSku ? { variantSku: buyNowItem.variantSku } : {}),
+          ...(buyNowItem.variantLabel ? { variantLabel: buyNowItem.variantLabel } : {}),
+          ...(buyNowItem.selectedAttributes
+            ? { selectedAttributes: buyNowItem.selectedAttributes }
+            : {}),
+        },
+      ];
+    }
     if (cartItems.length > 0) {
       return cartItems.slice(0, BLUEPRINT_LIMITS.maxItems).map((item) => {
         const match = products.find((p) => p.id === item.productId);
@@ -327,7 +357,7 @@ export function OrderBookingSection({
         gstRate: Number(directProduct.gstRate ?? gstSettings.defaultGstRate ?? 0),
       },
     ];
-  }, [cartItems, directProduct, directFinish, directQty, products, gstSettings]);
+  }, [buyNowItem, cartItems, directProduct, directFinish, directQty, products, gstSettings]);
 
   const subtotal = useMemo(
     () => activeItems.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0),
@@ -845,7 +875,11 @@ export function OrderBookingSection({
       isGuest,
     });
 
-    if (cartItems.length > 0) onClearBag();
+    if (buyNowItem) {
+      onClearBuyNow?.(true);
+    } else if (cartItems.length > 0) {
+      onClearBag();
+    }
     setGiftPack(false);
     setAppliedCoupon(null);
     setCouponValidation(null);
@@ -1288,7 +1322,7 @@ export function OrderBookingSection({
                 </div>
               )}
 
-              {cartItems.length === 0 ? (
+              {cartItems.length === 0 && !buyNowItem ? (
                 <div className="pb-6 border-b border-[#DDD8CF] space-y-4">
                   <h3 className="font-serif text-2xl text-[#141311]">Choose your pair</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-12 gap-4">
@@ -1735,28 +1769,107 @@ export function OrderBookingSection({
             <aside className="lg:col-span-5 bg-[#FFFFFF] border border-[#DDD8CF] p-6 sm:p-8 space-y-6">
               <div>
                 <h3 className="font-serif text-2xl text-[#141311] mb-4">Order Summary</h3>
-                <div className="divide-y divide-[#DDD8CF] text-sm">
-                  {activeItems.map((item) => (
-                    <div
-                      key={getCartItemKey(item)}
-                      className="py-3 first:pt-0 flex justify-between gap-3"
-                    >
-                      <div>
-                        <p className="text-[#141311] font-medium">{item.productName}</p>
-                        <p className="text-xs text-[#5A554E]">
-                          {item.variantLabel || item.finish} · Qty {item.quantity}
-                        </p>
-                        {item.variantSku && (
-                          <p className="text-[10px] font-mono text-[#767067] mt-0.5">
-                            SKU: {item.variantSku}
-                          </p>
+
+                {buyNowItem && (
+                  <div className="mb-4 p-3.5 bg-[#FAF6EE] border border-[#C8A86B]/70 space-y-2.5">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-[0.12em] font-medium text-[#8A6D3B]">
+                        Express Buy Now
+                      </p>
+                      <p className="text-xs text-[#5A554E] mt-0.5 leading-relaxed">
+                        {cartItems.length > 0
+                          ? `Checking out this item only. Your ${cartItems.reduce((s, i) => s + i.quantity, 0)} saved ${
+                              cartItems.reduce((s, i) => s + i.quantity, 0) === 1 ? 'item' : 'items'
+                            } in the Bag stay untouched.`
+                          : 'Checking out this item directly.'}
+                      </p>
+                    </div>
+                    {cartItems.length > 0 && (
+                      <div className="flex flex-wrap gap-2 pt-0.5">
+                        {onIncludeBagWithBuyNow && (
+                          <button
+                            type="button"
+                            onClick={onIncludeBagWithBuyNow}
+                            className="px-3 py-1.5 bg-[#141311] text-[#F8F6F1] text-[10.5px] uppercase tracking-[0.06em] font-medium hover:bg-[#8A6D3B] transition-colors"
+                          >
+                            + Add Bag Items ({cartItems.reduce((s, i) => s + i.quantity, 0)})
+                          </button>
+                        )}
+                        {onSwitchToBag && (
+                          <button
+                            type="button"
+                            onClick={onSwitchToBag}
+                            className="px-3 py-1.5 border border-[#DDD8CF] bg-[#FFFFFF] text-[10.5px] uppercase tracking-[0.06em] text-[#5A554E] hover:border-[#8A6D3B] hover:text-[#141311] transition-colors"
+                          >
+                            Checkout Bag Instead
+                          </button>
                         )}
                       </div>
-                      <span className="tabular-nums text-[#141311] shrink-0">
-                        {formatINR(item.unitPrice * item.quantity)}
-                      </span>
-                    </div>
-                  ))}
+                    )}
+                  </div>
+                )}
+
+                <div className="divide-y divide-[#DDD8CF] text-sm">
+                  {activeItems.map((item) => {
+                    const matchedProd = products.find((p) => p.id === item.productId);
+                    const matchedVar =
+                      item.variantId && Array.isArray(matchedProd?.variants)
+                        ? matchedProd?.variants.find((v) => v.id === item.variantId)
+                        : undefined;
+                    const maxBuyNowQty = matchedVar
+                      ? Math.max(1, Math.min(10, matchedVar.stockQty))
+                      : typeof buyNowItem?.stockQty === 'number'
+                        ? Math.max(1, Math.min(10, buyNowItem.stockQty))
+                        : typeof matchedProd?.stockQty === 'number'
+                          ? Math.max(1, Math.min(10, matchedProd.stockQty))
+                          : 10;
+                    return (
+                      <div
+                        key={getCartItemKey(item)}
+                        className="py-3 first:pt-0 flex justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <p className="text-[#141311] font-medium">{item.productName}</p>
+                          <p className="text-xs text-[#5A554E]">
+                            {item.variantLabel || item.finish} · Qty {item.quantity}
+                          </p>
+                          {item.variantSku && (
+                            <p className="text-[10px] font-mono text-[#767067] mt-0.5">
+                              SKU: {item.variantSku}
+                            </p>
+                          )}
+                          {buyNowItem && onUpdateBuyNowQty && (
+                            <div className="pt-1.5 inline-flex items-center border border-[#DDD8CF] bg-[#F8F6F1]">
+                              <button
+                                type="button"
+                                disabled={item.quantity <= 1}
+                                aria-label="Decrease quantity"
+                                onClick={() => onUpdateBuyNowQty(-1)}
+                                className="w-7 h-7 flex items-center justify-center hover:bg-[#EFEDE7] disabled:opacity-35 transition-colors"
+                              >
+                                <Minus className="w-3 h-3" />
+                              </button>
+                              <span className="w-7 text-center text-xs font-medium tabular-nums">
+                                {item.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={item.quantity >= maxBuyNowQty}
+                                aria-label="Increase quantity"
+                                onClick={() => onUpdateBuyNowQty(1)}
+                                className="w-7 h-7 flex items-center justify-center hover:bg-[#EFEDE7] disabled:opacity-35 transition-colors"
+                              >
+                                <Plus className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                        <span className="tabular-nums text-[#141311] shrink-0">
+                          {formatINR(item.unitPrice * item.quantity)}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
 
                 {/* Promo Code Input */}

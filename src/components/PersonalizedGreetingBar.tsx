@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, MapPin, RefreshCw, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronDown, LocateFixed, MapPin, RefreshCw, X } from 'lucide-react';
 
 export interface PatronPreference {
   city: string;
@@ -239,9 +239,10 @@ const MOOD_NOTES: Record<string, string> = {
 };
 
 const STORAGE_KEY = 'bawa_patron_prefs_v1';
+const MANUAL_LOCATION_KEY = 'bawa_patron_prefs_manual_v1';
 const LAST_SEED_KEY = 'bawa_greeting_seed_v1';
 
-function detectTimeSlot(): 'morning' | 'afternoon' | 'evening' | 'night' {
+export function detectTimeSlot(): 'morning' | 'afternoon' | 'evening' | 'night' {
   const nowIstHour = Number(
     new Intl.DateTimeFormat('en-IN', {
       hour: 'numeric',
@@ -257,28 +258,28 @@ function detectTimeSlot(): 'morning' | 'afternoon' | 'evening' | 'night' {
 
 export function inferRegionKeyFromCity(city: string): string {
   const c = city.toLowerCase();
-  if (/hoshiarpur|chandigarh|ludhiana|amritsar|jalandhar|patiala|mohali|punjab|bathinda/.test(c)) {
+  if (/hoshiarpur|chandigarh|ludhiana|amritsar|jalandhar|patiala|mohali|punjab|bathinda|pathankot|phagwara|kapurthala|firozpur|moga|sangrur|barnala|gurdaspur|rupnagar|ropar/.test(c)) {
     return 'punjab';
   }
-  if (/ahmedabad|surat|vadodara|rajkot|gandhinagar|gujarat|baroda|bhavnagar/.test(c)) {
+  if (/ahmedabad|surat|vadodara|rajkot|gandhinagar|gujarat|baroda|bhavnagar|jamnagar|junagadh|anand|nadiad|bharuch|navsari/.test(c)) {
     return 'gujarat';
   }
-  if (/mumbai|pune|nagpur|thane|nashik|maharashtra|kolhapur/.test(c)) {
+  if (/mumbai|pune|nagpur|thane|nashik|maharashtra|kolhapur|aurangabad|chhatrapati sambhajinagar|solapur|navi mumbai|satara|sangli/.test(c)) {
     return 'maharashtra';
   }
-  if (/kolkata|siliguri|howrah|durgapur|bengal|asansol/.test(c)) {
+  if (/kolkata|siliguri|howrah|durgapur|west bengal|bengal|asansol|kharagpur|darjeeling/.test(c)) {
     return 'bengal';
   }
-  if (/chennai|coimbatore|madurai|trichy|salem|tamil/.test(c)) {
+  if (/chennai|coimbatore|madurai|trichy|tiruchirappalli|salem|tamil nadu|tamil|erode|vellore|tirunelveli/.test(c)) {
     return 'tamil';
   }
-  if (/hyderabad|bengaluru|bangalore|mysuru|visakhapatnam|vijayawada|telangana|karnataka|andhra/.test(c)) {
+  if (/hyderabad|bengaluru|bangalore|mysuru|mysore|visakhapatnam|vijayawada|telangana|karnataka|andhra pradesh|andhra|mangaluru|mangalore|warangal|hubballi|hubli/.test(c)) {
     return 'south_telugu_kannada';
   }
-  if (/kochi|trivandrum|thiruvananthapuram|kozhikode|thrissur|kerala/.test(c)) {
+  if (/kochi|trivandrum|thiruvananthapuram|kozhikode|thrissur|kerala|kollam|kannur|alappuzha|ernakulam/.test(c)) {
     return 'kerala';
   }
-  if (/delhi|noida|gurgaon|gurugram|jaipur|lucknow|kanpur|indore|bhopal|patna|agra|varanasi|dehradun|shimla|faridabad|ghaziabad|udaipur|jodhpur|up|mp|rajasthan|bihar|haryana/.test(c)) {
+  if (/delhi|noida|gurgaon|gurugram|jaipur|lucknow|kanpur|indore|bhopal|patna|agra|varanasi|dehradun|shimla|faridabad|ghaziabad|udaipur|jodhpur|kota|ajmer|prayagraj|allahabad|meerut|gwalior|jabalpur|ranchi|raipur|uttar pradesh|madhya pradesh|himachal pradesh|himachal|uttarakhand|jharkhand|chhattisgarh|rajasthan|bihar|haryana/.test(c)) {
     return 'hindi';
   }
   return 'global';
@@ -356,7 +357,105 @@ export function PersonalizedGreetingBar({
     forKey: string;
   } | null>(null);
   const [loadingDynamic, setLoadingDynamic] = useState(false);
+  const [detectingLocation, setDetectingLocation] = useState(false);
+  const [locationHint, setLocationHint] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
+  const autoDetectRanRef = useRef(false);
+  const prefsRef = useRef(prefs);
+  prefsRef.current = prefs;
+
+  const detectFromDevice = useCallback(
+    async (manualTrigger: boolean) => {
+      if (typeof window === 'undefined' || !('geolocation' in navigator)) {
+        if (manualTrigger) {
+          setLocationHint('Location detection is unavailable on this browser.');
+        }
+        return;
+      }
+
+      setDetectingLocation(true);
+      if (manualTrigger) setLocationHint('');
+
+      try {
+        const position = await new Promise<GeolocationPosition>((resolve, reject) => {
+          navigator.geolocation.getCurrentPosition(resolve, reject, {
+            enableHighAccuracy: false,
+            timeout: 8000,
+            maximumAge: manualTrigger ? 0 : 600000,
+          });
+        });
+
+        const { latitude, longitude } = position.coords;
+        const res = await fetch(
+          `/api/location/reverse?lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(
+            longitude
+          )}`
+        );
+        if (!res.ok) {
+          if (manualTrigger) {
+            setLocationHint('Could not identify your city. You can choose it below.');
+          }
+          return;
+        }
+        const data = (await res.json()) as {
+          city?: string;
+          state?: string;
+          country?: string;
+        };
+        const detectedCity = String(data.city || '').trim();
+        if (!detectedCity) return;
+
+        const matchInput = `${detectedCity} ${data.state || ''}`.trim();
+        const nextRegionKey = inferRegionKeyFromCity(matchInput);
+        const matched = REGION_PROFILES.find((r) => r.key === nextRegionKey) || REGION_PROFILES[0];
+        const next: PatronPreference = {
+          ...prefsRef.current,
+          city: detectedCity,
+          regionKey: matched.key,
+          language: matched.language,
+        };
+
+        setCityDraft(detectedCity);
+        onUpdatePrefs(next);
+        try {
+          window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+          if (manualTrigger) {
+            window.localStorage.removeItem(MANUAL_LOCATION_KEY);
+          }
+        } catch {
+          // ignore storage errors
+        }
+        setSeed((s) => s + 1);
+        setRefreshTick((t) => t + 1);
+        if (manualTrigger) {
+          setLocationHint(`Detected ${detectedCity}${data.state ? `, ${data.state}` : ''}`);
+        }
+      } catch {
+        if (manualTrigger) {
+          setLocationHint('Location permission was declined. Keeping your current city.');
+        }
+      } finally {
+        setDetectingLocation(false);
+      }
+    },
+    [onUpdatePrefs]
+  );
+
+  // Automatically detect the customer's city from their device once on first visit
+  // (skipped if they have previously chosen/pinned a city manually).
+  useEffect(() => {
+    if (autoDetectRanRef.current) return;
+    autoDetectRanRef.current = true;
+    let hasManualChoice = false;
+    try {
+      hasManualChoice = Boolean(window.localStorage.getItem(MANUAL_LOCATION_KEY));
+    } catch {
+      // ignore storage errors
+    }
+    if (!hasManualChoice) {
+      void detectFromDevice(false);
+    }
+  }, [detectFromDevice]);
 
   // Trigger a fresh unique greeting every time a user logs in via Google
   useEffect(() => {
@@ -477,9 +576,11 @@ export function PersonalizedGreetingBar({
     onUpdatePrefs(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(MANUAL_LOCATION_KEY, '1');
     } catch {
       // ignore
     }
+    setLocationHint('');
     setSeed((s) => s + 1);
     setRefreshTick((t) => t + 1);
   };
@@ -499,6 +600,7 @@ export function PersonalizedGreetingBar({
     onUpdatePrefs(next);
     try {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      window.localStorage.setItem(MANUAL_LOCATION_KEY, '1');
     } catch {
       // ignore
     }
@@ -625,7 +727,23 @@ export function PersonalizedGreetingBar({
                   >
                     Apply
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => void detectFromDevice(true)}
+                    disabled={detectingLocation}
+                    title="Auto-detect my city from device"
+                    aria-label="Auto-detect my city from device"
+                    className="h-9 px-2.5 bg-[#FFFFFF] border border-[#DDD8CF] text-[#5A554E] hover:border-[#8A6D3B] hover:text-[#141311] disabled:opacity-50 transition-colors inline-flex items-center justify-center shrink-0"
+                  >
+                    <LocateFixed
+                      className={`w-3.5 h-3.5 ${detectingLocation ? 'animate-pulse text-[#8A6D3B]' : ''}`}
+                      aria-hidden="true"
+                    />
+                  </button>
                 </div>
+                {locationHint && (
+                  <p className="text-[10.5px] text-[#767067] pt-0.5">{locationHint}</p>
+                )}
               </div>
 
               <div className="md:col-span-4 space-y-1">

@@ -1,6 +1,11 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth, GoogleAuthProvider } from 'firebase/auth';
-import { doc, getDocFromServer, getFirestore } from 'firebase/firestore';
+import {
+  doc,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 // Required Google Workspace scopes for Drive & Gmail integration
 export const WORKSPACE_SCOPES = [
@@ -18,7 +23,22 @@ const app = initializeApp(firebaseConfig);
 const rawConfig = firebaseConfig as Record<string, string | undefined>;
 const databaseId =
   rawConfig.firestoreDatabaseId || 'ai-studio-7b9c9f1c-70d4-432e-b413-4f9a179962de';
-export const db = getFirestore(app, databaseId);
+
+function initFirestoreClient() {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalForceLongPolling: true,
+      },
+      databaseId
+    );
+  } catch {
+    return getFirestore(app, databaseId);
+  }
+}
+
+export const db = initFirestoreClient();
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });

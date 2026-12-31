@@ -22,6 +22,7 @@ interface CartDrawerProps {
   onUpdateQty: (itemKey: string, delta: number) => void;
   onRemoveItem: (itemKey: string) => void;
   onSaveForLater?: (item: CartItem) => void;
+  onBuyThisOnly?: (item: CartItem) => void;
   onProceedToBooking: () => void;
 }
 
@@ -34,6 +35,7 @@ export function CartDrawer({
   onUpdateQty,
   onRemoveItem,
   onSaveForLater,
+  onBuyThisOnly,
   onProceedToBooking,
 }: CartDrawerProps) {
   useEffect(() => {
@@ -185,7 +187,16 @@ export function CartDrawer({
                         </span>
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 mt-2">
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-2">
+                        {onBuyThisOnly && items.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => onBuyThisOnly(item)}
+                            className="text-[11px] font-medium text-[#8A6D3B] hover:text-[#141311] underline underline-offset-4 transition-colors"
+                          >
+                            Buy this only
+                          </button>
+                        )}
                         {onSaveForLater && (
                           <button
                             type="button"

@@ -248,6 +248,8 @@ function Storefront() {
 
   const [quickBookProductId, setQuickBookProductId] = useState<string | null>(null);
   const [quickBookFinish, setQuickBookFinish] = useState<string | null>(null);
+  const [buyNowItem, setBuyNowItem] = useState<CartItem | null>(null);
+  const [buyNowFromBag, setBuyNowFromBag] = useState(false);
   const [activePage, setActivePage] = useState<NavPageRoute>(() =>
     typeof window !== 'undefined' ? resolvePageFromHash(window.location.hash) : 'home'
   );
@@ -796,12 +798,12 @@ function Storefront() {
     }
   };
 
-  const handleAddToBag = (
+  const buildCartItem = (
     product: Product,
     finish: string,
     quantity: number,
     variantInfo?: VariantAddPayload
-  ) => {
+  ): { item: CartItem; stockCap: number } => {
     const unitPrice =
       typeof variantInfo?.unitPrice === 'number' && variantInfo.unitPrice > 0
         ? variantInfo.unitPrice
@@ -813,12 +815,12 @@ function Storefront() {
         : typeof product.stockQty === 'number'
           ? Math.max(1, Math.min(10, product.stockQty))
           : 10;
-    const newItem: CartItem = {
+    const item: CartItem = {
       productId: product.id,
       productName: product.name,
       finish,
       unitPrice,
-      quantity: Math.min(stockCap, quantity),
+      quantity: Math.max(1, Math.min(stockCap, quantity)),
       image: itemImage,
       ...(variantInfo?.variantId ? { variantId: variantInfo.variantId } : {}),
       ...(variantInfo?.variantSku ? { variantSku: variantInfo.variantSku } : {}),
@@ -830,6 +832,16 @@ function Storefront() {
         ? { stockQty: variantInfo.stockQty }
         : {}),
     };
+    return { item, stockCap };
+  };
+
+  const handleAddToBag = (
+    product: Product,
+    finish: string,
+    quantity: number,
+    variantInfo?: VariantAddPayload
+  ) => {
+    const { item: newItem, stockCap } = buildCartItem(product, finish, quantity, variantInfo);
     const newKey = getCartItemKey(newItem);
 
     setCartItems((prev) => {
@@ -838,8 +850,8 @@ function Storefront() {
         const next = [...prev];
         next[idx] = {
           ...next[idx],
-          unitPrice,
-          image: itemImage,
+          unitPrice: newItem.unitPrice,
+          image: newItem.image,
           stockQty: variantInfo?.stockQty ?? next[idx].stockQty,
           quantity: Math.min(stockCap, next[idx].quantity + quantity),
         };
@@ -891,11 +903,93 @@ function Storefront() {
     quantity: number,
     variantInfo?: VariantAddPayload
   ) => {
-    handleAddToBag(product, finish, quantity, variantInfo);
+    const { item } = buildCartItem(product, finish, quantity, variantInfo);
+    // Express Buy Now keeps existing Bag items completely untouched
+    setBuyNowItem(item);
+    setBuyNowFromBag(false);
     setQuickBookProductId(product.id);
     setQuickBookFinish(finish);
     setSelectedProduct(null);
     openOrderPage();
+  };
+
+  const handleBuySingleFromBag = (item: CartItem) => {
+    setBuyNowItem({ ...item });
+    setBuyNowFromBag(true);
+    setQuickBookProductId(item.productId);
+    setQuickBookFinish(item.finish);
+    setBagOpen(false);
+    openOrderPage();
+  };
+
+  const handleUpdateBuyNowQty = (delta: number) => {
+    setBuyNowItem((prev) => {
+      if (!prev) return null;
+      const product = products.find((p) => p.id === prev.productId);
+      const matchedVariant =
+        prev.variantId && Array.isArray(product?.variants)
+          ? product?.variants.find((v) => v.id === prev.variantId)
+          : undefined;
+      const rawStock = matchedVariant
+        ? matchedVariant.stockQty
+        : typeof prev.stockQty === 'number'
+          ? prev.stockQty
+          : product?.stockQty;
+      const maxAllowed =
+        typeof rawStock === 'number' ? Math.max(1, Math.min(10, rawStock)) : 10;
+      return {
+        ...prev,
+        quantity: Math.max(1, Math.min(maxAllowed, prev.quantity + delta)),
+      };
+    });
+  };
+
+  const handleIncludeBagWithBuyNow = () => {
+    if (buyNowItem) {
+      const targetKey = getCartItemKey(buyNowItem);
+      const product = products.find((p) => p.id === buyNowItem.productId);
+      const matchedVariant =
+        buyNowItem.variantId && Array.isArray(product?.variants)
+          ? product?.variants.find((v) => v.id === buyNowItem.variantId)
+          : undefined;
+      const rawStock = matchedVariant
+        ? matchedVariant.stockQty
+        : typeof buyNowItem.stockQty === 'number'
+          ? buyNowItem.stockQty
+          : product?.stockQty;
+      const maxAllowed =
+        typeof rawStock === 'number' ? Math.max(1, Math.min(10, rawStock)) : 10;
+
+      setCartItems((prev) => {
+        const idx = prev.findIndex((i) => getCartItemKey(i) === targetKey);
+        if (idx >= 0) {
+          if (buyNowFromBag) {
+            const next = [...prev];
+            next[idx] = { ...next[idx], quantity: Math.min(maxAllowed, buyNowItem.quantity) };
+            return next;
+          }
+          const next = [...prev];
+          next[idx] = {
+            ...next[idx],
+            quantity: Math.min(maxAllowed, next[idx].quantity + buyNowItem.quantity),
+          };
+          return next;
+        }
+        return [buyNowItem, ...prev];
+      });
+    }
+    setBuyNowItem(null);
+    setBuyNowFromBag(false);
+    showToast('Bag items added to checkout');
+  };
+
+  const handleClearBuyNow = (purchased?: boolean) => {
+    if (purchased && buyNowFromBag && buyNowItem) {
+      const purchasedKey = getCartItemKey(buyNowItem);
+      setCartItems((prev) => prev.filter((i) => getCartItemKey(i) !== purchasedKey));
+    }
+    setBuyNowItem(null);
+    setBuyNowFromBag(false);
   };
 
   const handleUpdateQty = (itemKey: string, delta: number) => {
@@ -1282,12 +1376,17 @@ function Storefront() {
             user={user}
             products={products}
             cartItems={cartItems}
+            buyNowItem={buyNowItem}
             storeSettings={storeSettings}
             razorpayConfigured={razorpayConfigured}
             quickBookProductId={quickBookProductId}
             quickBookFinish={quickBookFinish}
             onSignIn={() => void handleSignIn()}
             onClearBag={() => setCartItems([])}
+            onUpdateBuyNowQty={handleUpdateBuyNowQty}
+            onClearBuyNow={handleClearBuyNow}
+            onIncludeBagWithBuyNow={handleIncludeBagWithBuyNow}
+            onSwitchToBag={() => handleClearBuyNow(false)}
             onOpenMyOrders={() => navigateToPage('track-order')}
             onBackToShop={() => navigateToPage('home')}
           />
@@ -1944,7 +2043,12 @@ function Storefront() {
         onUpdateQty={handleUpdateQty}
         onRemoveItem={handleRemoveItem}
         onSaveForLater={handleSaveForLater}
-        onProceedToBooking={openOrderPage}
+        onBuyThisOnly={handleBuySingleFromBag}
+        onProceedToBooking={() => {
+          setBuyNowItem(null);
+          setBuyNowFromBag(false);
+          openOrderPage();
+        }}
       />
 
       <NavDrawer

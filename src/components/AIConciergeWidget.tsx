@@ -2,12 +2,41 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowRight, Loader2, Send, X } from 'lucide-react';
 import { Product } from '../types';
 import { categoryToSlug } from './CollectionPage';
-import { PatronPreference } from './PersonalizedGreetingBar';
+import { PatronPreference, REGION_PROFILES, detectTimeSlot } from './PersonalizedGreetingBar';
 
 export const AURELIA_AVATAR_SRC = '/src/assets/images/aurelia_mascot_1798367228702.jpg';
 
-const AURELIA_WELCOME =
-  "Sat Sri Akal! ❤️ I'm Aurelia, your personal jewellery companion at Bawa & Co. Whether you're looking for something elegant, festive or uniquely yours, I'm here to help you find your perfect sparkle.";
+const REGIONAL_SALUTATIONS: Record<string, string> = {
+  punjab: 'Sat Sri Akal',
+  hindi: 'Namaste',
+  gujarat: 'Kem Cho',
+  maharashtra: 'Namaskar',
+  bengal: 'Nomoshkar',
+  tamil: 'Vanakkam',
+  south_telugu_kannada: 'Namaskaram',
+  kerala: 'Namaskaram',
+  global: 'Hello',
+};
+
+function buildAureliaWelcomeFallback(prefs: PatronPreference, userName?: string | null): string {
+  const salutation = REGIONAL_SALUTATIONS[prefs.regionKey] || 'Hello';
+  const firstName = (userName || '').trim().split(/\s+/)[0];
+  const greetingPrefix = firstName ? `${salutation}, ${firstName}! ❤️` : `${salutation}! ❤️`;
+  const city = (prefs.city || '').trim();
+  const isDefaultHoshiarpur = !city || city.toLowerCase() === 'hoshiarpur';
+
+  if (prefs.regionKey === 'punjab' && isDefaultHoshiarpur && !firstName) {
+    return "Sat Sri Akal! ❤️ I'm Aurelia, your personal jewellery companion at Bawa & Co. Whether you're looking for something elegant, festive or uniquely yours, I'm here to help you find your perfect sparkle.";
+  }
+
+  const cityPhrase = city
+    ? prefs.regionKey === 'punjab'
+      ? ` — sending warm sparkle to ${city}`
+      : ` for your look in ${city}`
+    : '';
+
+  return `${greetingPrefix} I'm Aurelia, your personal jewellery companion at Bawa & Co. Whether you're looking for something elegant, festive or uniquely yours${cityPhrase}, I'm here to help you find your perfect sparkle.`;
+}
 
 interface ChatMessage {
   role: 'user' | 'assistant';
@@ -118,8 +147,17 @@ export function AIConciergeWidget({
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [dynamicWelcomeMap, setDynamicWelcomeMap] = useState<Record<string, string>>({});
+  const fetchedKeysRef = useRef<Set<string>>(new Set());
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const welcomeKey = `${prefs.city}|${prefs.regionKey}|${prefs.mood}|${userName || ''}`;
+  const fallbackWelcome = useMemo(
+    () => buildAureliaWelcomeFallback(prefs, userName),
+    [prefs, userName]
+  );
+  const activeWelcome = dynamicWelcomeMap[welcomeKey] || fallbackWelcome;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -133,6 +171,57 @@ export function AIConciergeWidget({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onToggle]);
+
+  // Dynamically generate Aurelia's opening welcome tailored to the customer's city & language
+  useEffect(() => {
+    if (!open) return;
+    if (fetchedKeysRef.current.has(welcomeKey)) return;
+    fetchedKeysRef.current.add(welcomeKey);
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const matchedRegion =
+      REGION_PROFILES.find((r) => r.key === prefs.regionKey) || REGION_PROFILES[0];
+
+    const fetchWelcome = async () => {
+      try {
+        const res = await fetch('/api/ai/greeting', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            purpose: 'aurelia_welcome',
+            userName: userName || '',
+            city: prefs.city,
+            language: matchedRegion.language,
+            mood: prefs.mood,
+            timeSlot: detectTimeSlot(),
+          }),
+        });
+        if (!res.ok) {
+          fetchedKeysRef.current.delete(welcomeKey);
+          return;
+        }
+        const data = (await res.json()) as { salutation?: string; line?: string };
+        const sal = String(data.salutation || '').trim().replace(/[!?.]+$/, '');
+        const line = String(data.line || '').trim();
+        if (!cancelled && sal && line) {
+          setDynamicWelcomeMap((prev) => ({
+            ...prev,
+            [welcomeKey]: `${sal}! ❤️ ${line}`,
+          }));
+        }
+      } catch {
+        fetchedKeysRef.current.delete(welcomeKey);
+      }
+    };
+
+    void fetchWelcome();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [open, welcomeKey, prefs.city, prefs.regionKey, prefs.mood, userName]);
 
   const catalogSummary = useMemo(
     () =>
@@ -279,7 +368,7 @@ export function AIConciergeWidget({
                 />
               </div>
               <div className="bg-[#FFFFFF] border border-[#DDD8CF] px-3.5 py-3 text-[12.5px] text-[#141311] leading-[1.65] shadow-[0_2px_8px_rgba(20,19,17,0.03)]">
-                {AURELIA_WELCOME}
+                {activeWelcome}
               </div>
             </div>
 
